@@ -3,13 +3,16 @@ import { usePublicSettings } from "./usePublicSettings.js";
 
 const SITE_URL = "https://mistwood.lk";
 const DEFAULT_OG_IMAGE = `${SITE_URL}/assets/mistwood/backgrounds/tea-sunrise.jpg`;
+const SITE_LOGO = `${SITE_URL}/assets/mistwood/branding/logo.png`;
+const HOME_TITLE = "Mistwood Residence | Private Apartment in Nuwara Eliya, Sri Lanka";
+const HOME_DESCRIPTION =
+  "Mistwood Residence — private whole-apartment stay in Nuwara Eliya, Sri Lanka. One residence for your group in the tea hills; book direct at mistwood.lk.";
 const INDEXABLE_PATHS = new Set([
   "/", "/about", "/apartments", "/gallery", "/explore", "/deals", "/contact",
   "/privacy-policy", "/terms-and-conditions", "/credits",
 ]);
 
 const DESCRIPTIONS = {
-  Home: "Mistwood Residence is a private whole-apartment stay in the tea hills of Nuwara Eliya, Sri Lanka.",
   "About Us": "Learn about Mistwood Residence, a peaceful private apartment stay in Nuwara Eliya.",
   Apartment: "Explore the rooms, facilities, gallery, and sleeping arrangements at Mistwood Residence.",
   Explore: "Discover lakes, gardens, tea estates, and attractions around Nuwara Eliya from Mistwood Residence.",
@@ -26,9 +29,12 @@ export function useSiteTitle(pageTitle) {
   const { propertyName, propertyDescription, publicAddress, contactPhone } = usePublicSettings();
   useEffect(() => {
     const name = propertyName || "Mistwood Residence";
-    document.title = pageTitle ? `${pageTitle} | ${name}` : name;
-    const description = DESCRIPTIONS[pageTitle] || `Mistwood Residence — a private apartment stay in Nuwara Eliya, Sri Lanka.`;
     const pathname = window.location.pathname.replace(/\/$/, "") || "/";
+    const isHome = pathname === "/" && !pageTitle;
+    document.title = isHome ? HOME_TITLE : pageTitle ? `${pageTitle} | ${name}` : name;
+    const description = isHome
+      ? HOME_DESCRIPTION
+      : DESCRIPTIONS[pageTitle] || `Mistwood Residence — a private apartment stay in Nuwara Eliya, Sri Lanka.`;
     const canonicalUrl = `${SITE_URL}${pathname}`;
     const indexable = INDEXABLE_PATHS.has(pathname);
 
@@ -70,8 +76,9 @@ export function useSiteTitle(pageTitle) {
         "@type": "LodgingBusiness",
         name,
         url: SITE_URL,
+        logo: SITE_LOGO,
         image: DEFAULT_OG_IMAGE,
-        description: propertyDescription || description,
+        description: isHome ? HOME_DESCRIPTION : propertyDescription || description,
         telephone: contactPhone,
         address: { "@type": "PostalAddress", addressLocality: "Nuwara Eliya", addressCountry: "LK", streetAddress: publicAddress },
       });

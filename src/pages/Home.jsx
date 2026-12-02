@@ -17,7 +17,7 @@ export default function Home() {
   const [frame, setFrame] = useState(0);
   const frameRef = useRef(0);
 
-  useSiteTitle("Home");
+  useSiteTitle();
 
   useEffect(() => {
     const pin = document.querySelector(".mh-hero-pin");
