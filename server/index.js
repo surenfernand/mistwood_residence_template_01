@@ -25,7 +25,9 @@ import {
   fulfillTestDeposit,
   resumeCheckoutRequest,
   buildAdminCheckInUrl,
+  issueCheckInToken,
 } from "./booking-payment.js";
+import { checkInTransition, describeCheckInState } from "./check-in.js";
 import { cancelAndRefundBookingRequest, loadCancelAndRefundContext } from "./booking-cancel-refund.js";
 import {
   listAdminNotifications,
@@ -1011,9 +1013,12 @@ app.get("/api/check-in/:token", requireAdmin, async (req, res, next) => {
     );
     if (!rows.length) return res.status(404).json({ error: "Check-in link not found." });
     const booking = rows[0];
+    const checkIn = describeCheckInState(booking.status);
     res.json({
       booking,
-      canCheckIn: booking.status === "confirmed",
+      canCheckIn: checkIn.canCheckIn,
+      alreadyCheckedIn: checkIn.alreadyCheckedIn,
+      checkInMessage: checkIn.guestMessage,
     });
   } catch (error) {
     next(error);
@@ -1036,12 +1041,17 @@ app.post("/api/check-in/:token", requireAdmin, async (req, res, next) => {
       await client.query("rollback");
       return res.status(404).json({ error: "Check-in link not found." });
     }
-    if (booking.status !== "confirmed") {
+    const transition = checkInTransition(booking.status);
+    if (!transition.ok) {
       await client.query("rollback");
-      return res.status(400).json({ error: `Cannot check in while status is ${booking.status}.` });
+      return res.status(transition.status).json({ error: transition.error });
+    }
+    if (transition.alreadyCheckedIn) {
+      await client.query("commit");
+      return res.json({ ok: true, status: "checked_in", alreadyCheckedIn: true });
     }
     await client.query(
-      "update bookings set status = 'checked_in', checked_in_at = now(), updated_at = now() where id = $1",
+      "update bookings set status = 'checked_in', checked_in_at = coalesce(checked_in_at, now()), updated_at = now() where id = $1",
       [booking.id],
     );
     if (booking.requestId) {
@@ -1055,7 +1065,7 @@ app.post("/api/check-in/:token", requireAdmin, async (req, res, next) => {
       [booking.id, req.admin.id],
     );
     await client.query("commit");
-    res.json({ ok: true, status: "checked_in" });
+    res.json({ ok: true, status: "checked_in", alreadyCheckedIn: false });
   } catch (error) {
     await client.query("rollback").catch(() => {});
     next(error);
@@ -1251,11 +1261,27 @@ async function ensureBookingForRequest(client, requestId) {
   const quote = await calculateStayQuote(client, arrive, depart);
   const nightly = quote.nights ? quote.total / quote.nights : quote.total;
   const guests = parseGuestCount(request.guests);
+  const rawCheckInToken = issueCheckInToken();
   const { rows } = await client.query(
-    `insert into bookings (booking_request_id, guest_name, guest_email, guest_phone, source, check_in, check_out, guests, status, nightly_rate, total_amount, deposit_amount, payment_status)
-     values ($1, $2, $3, $4, coalesce($5, 'website'), $6::date, $7::date, $8, 'confirmed', $9, $10, 0, 'unpaid')
+    `insert into bookings (
+       booking_request_id, guest_name, guest_email, guest_phone, source, check_in, check_out, guests,
+       status, nightly_rate, total_amount, deposit_amount, payment_status, check_in_token_hash, qr_issued_at
+     )
+     values ($1, $2, $3, $4, coalesce($5, 'website'), $6::date, $7::date, $8, 'confirmed', $9, $10, 0, 'unpaid', $11, now())
      returning id`,
-    [requestId, request.name, request.email, request.phone, request.source, arrive, depart, guests, nightly, quote.total],
+    [
+      requestId,
+      request.name,
+      request.email,
+      request.phone,
+      request.source,
+      arrive,
+      depart,
+      guests,
+      nightly,
+      quote.total,
+      tokenHash(rawCheckInToken),
+    ],
   );
   return rows[0].id;
 }
@@ -1264,7 +1290,11 @@ async function syncBookingStatusForRequest(client, requestId, requestStatus) {
   const map = { confirmed: "confirmed", checked_in: "checked_in", checked_out: "checked_out", cancelled: "cancelled" };
   const bookingStatus = map[requestStatus];
   if (!bookingStatus) return;
-  await client.query("update bookings set status = $1, updated_at = now() where booking_request_id = $2", [bookingStatus, requestId]);
+  const checkedInExtra = bookingStatus === "checked_in" ? ", checked_in_at = coalesce(checked_in_at, now())" : "";
+  await client.query(
+    `update bookings set status = $1, updated_at = now()${checkedInExtra} where booking_request_id = $2`,
+    [bookingStatus, requestId],
+  );
 }
 
 const bookingRecordStatuses = ["confirmed", "checked_in", "checked_out", "cancelled"];

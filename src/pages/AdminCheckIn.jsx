@@ -202,6 +202,21 @@ export default function AdminCheckIn() {
       }
       if (!r.ok) throw new Error(x.error || "Check-in failed.");
       setSuccess(true);
+      setBookingLoad((current) => (
+        current.data
+          ? {
+            ...current,
+            error: "",
+            data: {
+              ...current.data,
+              canCheckIn: false,
+              alreadyCheckedIn: true,
+              checkInMessage: "This guest is already checked in. No further action is needed.",
+              booking: { ...current.data.booking, status: "checked_in" },
+            },
+          }
+          : current
+      ));
       await loadBooking(qrToken);
     } catch (e) {
       setBookingLoad((current) => ({ ...current, error: e.message }));
@@ -215,8 +230,10 @@ export default function AdminCheckIn() {
   }
 
   const booking = bookingLoad.data?.booking;
-  const canCheckIn = Boolean(bookingLoad.data?.canCheckIn) && !success;
-  const stayStatus = success ? "checked_in" : booking?.status;
+  const alreadyCheckedIn = Boolean(bookingLoad.data?.alreadyCheckedIn) || success;
+  const canCheckIn = Boolean(bookingLoad.data?.canCheckIn) && !success && !alreadyCheckedIn;
+  const stayStatus = alreadyCheckedIn ? "checked_in" : booking?.status;
+  const checkInMessage = bookingLoad.data?.checkInMessage;
 
   return (
     <main className="admin-app booking-admin">
@@ -280,9 +297,11 @@ export default function AdminCheckIn() {
                       <dd>{label(STAY_STATUS, stayStatus)}</dd>
                     </div>
                   </dl>
-                  {success ? (
+                  {alreadyCheckedIn ? (
                     <p className="notice" role="status" style={{ marginBottom: 0 }}>
-                      Guest checked in successfully. This booking cannot be checked in again.
+                      {success
+                        ? "Guest checked in successfully. This booking cannot be checked in again."
+                        : (checkInMessage || "This guest is already checked in (for example via Booking requests). No further action is needed.")}
                     </p>
                   ) : null}
                   {bookingLoad.error ? <p className="booking-error" role="alert">{bookingLoad.error}</p> : null}
@@ -290,7 +309,11 @@ export default function AdminCheckIn() {
                     <button className="mh-btn" type="button" onClick={confirmCheckIn} disabled={busy}>
                       {busy ? "Confirming…" : "Confirm check-in"}
                     </button>
-                  ) : !success ? (
+                  ) : !alreadyCheckedIn && checkInMessage ? (
+                    <p style={{ marginBottom: 0, color: "#65706a", fontSize: 14 }} role="status">
+                      {checkInMessage}
+                    </p>
+                  ) : !alreadyCheckedIn ? (
                     <p style={{ marginBottom: 0, color: "#65706a", fontSize: 14 }}>
                       Check-in is only available when the stay status is Confirmed.
                     </p>

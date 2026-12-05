@@ -1,4 +1,5 @@
 import { issuePayhereRefund } from "./payhere-refund.js";
+import { computePayhereGuestRefund } from "./payhere-refund-breakdown.js";
 import { sendBookingDeclinedRefundEmail } from "./booking-declined-refund-email.js";
 
 const WEBSITE_SOURCE = "website";
@@ -86,7 +87,16 @@ export async function loadCancelAndRefundContext(client, requestId) {
     acceptedRefund,
   });
 
-  const refundAmount = payment ? Number(payment.amount) : 0;
+  const depositPaid = payment ? Number(payment.amount) : 0;
+  let breakdown = null;
+  if (payment && depositPaid > 0) {
+    try {
+      breakdown = computePayhereGuestRefund(depositPaid);
+    } catch {
+      breakdown = null;
+    }
+  }
+  const refundAmount = breakdown?.refundAmount ?? 0;
 
   return {
     request,
@@ -94,15 +104,20 @@ export async function loadCancelAndRefundContext(client, requestId) {
     payment,
     acceptedRefund,
     refundAmount,
-    canCancelAndRefund: !error,
-    ineligibleReason: error,
-    refundPreview: payment
+    refundBreakdown: breakdown,
+    canCancelAndRefund: !error && Boolean(breakdown),
+    ineligibleReason: error || (payment && !breakdown ? "Could not calculate refund amount." : null),
+    refundPreview: payment && breakdown
       ? {
         guestName: request.name,
         reservationReference: `BR-${request.id}`,
         checkIn: request.arrive,
         checkOut: request.depart,
-        refundAmount,
+        paidAmount: breakdown.paidAmount,
+        processingFeePercent: breakdown.processingFeePercent,
+        retainedFee: breakdown.retainedFee,
+        refundAmount: breakdown.refundAmount,
+        retainProcessingFee: breakdown.retainProcessingFee,
         currency: "LKR",
       }
       : null,
@@ -172,7 +187,7 @@ export async function cancelAndRefundBookingRequest(pool, requestId, adminId) {
           requestId,
           ctx.booking.id,
           ctx.payment.id,
-          ctx.refundAmount,
+          ctx.refundBreakdown?.refundAmount ?? ctx.refundAmount,
           ctx.payment.transactionReference || ctx.payment.reference,
           idempotencyKey,
           adminId,
@@ -190,13 +205,14 @@ export async function cancelAndRefundBookingRequest(pool, requestId, adminId) {
   client.release();
 
   const { ctx, refundRowId } = locked;
+  const breakdown = ctx.refundBreakdown || computePayhereGuestRefund(Number(ctx.payment.amount));
   const payherePaymentId = ctx.payment.transactionReference || ctx.payment.reference;
   let payhereResult;
   try {
     payhereResult = await issuePayhereRefund({
       paymentId: payherePaymentId,
       description: `Mistwood BR-${requestId} — accommodation unavailable`,
-      amount: ctx.refundAmount,
+      amount: breakdown.refundAmount,
     });
   } catch (error) {
     const failClient = await pool.connect();
@@ -250,7 +266,7 @@ export async function cancelAndRefundBookingRequest(pool, requestId, adminId) {
        values ($1, $2, $3, $4, 'refunded', now(), 'refund', $5, $6)`,
       [
         ctx.booking.id,
-        -Math.abs(ctx.refundAmount),
+        -Math.abs(breakdown.refundAmount),
         "PayHere",
         payhereRefundId || `refund-${refundRowId}`,
         payhereRefundId || `refund-${refundRowId}`,
@@ -278,7 +294,10 @@ export async function cancelAndRefundBookingRequest(pool, requestId, adminId) {
         requestId,
         ctx.booking.id,
         JSON.stringify({
-          refundAmount: ctx.refundAmount,
+          paidAmount: breakdown.paidAmount,
+          retainedFee: breakdown.retainedFee,
+          processingFeePercent: breakdown.processingFeePercent,
+          refundAmount: breakdown.refundAmount,
           payhereRefundId,
           payherePaymentId,
           bookingPaymentId: ctx.payment.id,
@@ -295,7 +314,10 @@ export async function cancelAndRefundBookingRequest(pool, requestId, adminId) {
         reservationReference: `BR-${requestId}`,
         checkIn: ctx.request.arrive,
         checkOut: ctx.request.depart,
-        refundAmount: ctx.refundAmount,
+        refundAmount: breakdown.refundAmount,
+        paidAmount: breakdown.paidAmount,
+        retainedFee: breakdown.retainedFee,
+        processingFeePercent: breakdown.processingFeePercent,
         refundTimeframe: "5–10 business days",
       });
       emailSent = true;
@@ -306,7 +328,9 @@ export async function cancelAndRefundBookingRequest(pool, requestId, adminId) {
 
     return {
       ok: true,
-      refundAmount: ctx.refundAmount,
+      refundAmount: breakdown.refundAmount,
+      paidAmount: breakdown.paidAmount,
+      retainedFee: breakdown.retainedFee,
       payhereRefundId,
       emailSent,
       emailError,

@@ -219,21 +219,24 @@ export default function AdminBookingRequests() {
 
   const openCancelRefund = async (row, preview) => {
     setRefundNotice("");
-    let refundAmount = preview?.refundAmount ?? row.refundAmount;
-    if (refundAmount == null) {
+    let previewData = preview;
+    if (previewData?.refundAmount == null) {
       const r = await fetch(`/api/admin/booking-requests/${row.id}`);
       if (r.ok) {
         const data = await r.json();
-        refundAmount = data.refundPreview?.refundAmount;
+        previewData = data.refundPreview ?? previewData;
       }
     }
     setRefundTarget({
       id: row.id,
-      guestName: preview?.guestName || row.name,
-      reservationReference: preview?.reservationReference || `BR-${row.id}`,
-      arrive: preview?.checkIn || row.arrive,
-      depart: preview?.checkOut || row.depart,
-      refundAmount: refundAmount ?? 0,
+      guestName: previewData?.guestName || row.name,
+      reservationReference: previewData?.reservationReference || `BR-${row.id}`,
+      arrive: previewData?.checkIn || row.arrive,
+      depart: previewData?.checkOut || row.depart,
+      paidAmount: previewData?.paidAmount,
+      retainedFee: previewData?.retainedFee,
+      processingFeePercent: previewData?.processingFeePercent,
+      refundAmount: previewData?.refundAmount ?? 0,
     });
   };
 
@@ -575,10 +578,16 @@ export default function AdminBookingRequests() {
               <div><dt>Reference</dt><dd>{refundTarget.reservationReference}</dd></div>
               <div><dt>Arrival</dt><dd>{date(refundTarget.arrive)}</dd></div>
               <div><dt>Departure</dt><dd>{date(refundTarget.depart)}</dd></div>
-              <div><dt>Refund amount</dt><dd>{money(refundTarget.refundAmount)}</dd></div>
+              {refundTarget.paidAmount != null && Number(refundTarget.retainedFee) > 0 ? (
+                <>
+                  <div><dt>Deposit paid</dt><dd>{money(refundTarget.paidAmount)}</dd></div>
+                  <div><dt>Processing fee retained</dt><dd>{money(refundTarget.retainedFee)}{refundTarget.processingFeePercent != null ? ` (${refundTarget.processingFeePercent}%)` : ""}</dd></div>
+                </>
+              ) : null}
+              <div><dt>Refund to guest</dt><dd>{money(refundTarget.refundAmount)}</dd></div>
             </dl>
             <p className="booking-error" role="alert">
-              PayHere will refund the verified deposit to the guest’s original card. The booking stays confirmed until PayHere accepts the refund.
+              PayHere will send the refund amount above to the guest’s original card (partial refund when a processing fee is retained). The booking stays confirmed until PayHere accepts the refund.
             </p>
             <div className="booking-drawer-actions">
               <button type="button" disabled={refundBusy} onClick={() => setRefundTarget(null)}>Keep reservation</button>

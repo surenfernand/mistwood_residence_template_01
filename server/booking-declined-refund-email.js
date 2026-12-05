@@ -42,9 +42,11 @@ ${goldRule("16px auto 20px")}
 <strong style="font-family:Georgia,serif;color:#103e2b">Reservation reference:</strong> ${escapeHtml(data.reservationReference)}<br>
 <strong style="font-family:Georgia,serif;color:#103e2b">Arrival:</strong> ${escapeHtml(data.checkIn)}<br>
 <strong style="font-family:Georgia,serif;color:#103e2b">Departure:</strong> ${escapeHtml(data.checkOut)}<br>
+<strong style="font-family:Georgia,serif;color:#103e2b">Deposit paid:</strong> ${formatMoney(data.paidAmount ?? data.refundAmount)}<br>
+${Number(data.retainedFee) > 0 ? `<strong style="font-family:Georgia,serif;color:#103e2b">Payment processing (non-refundable):</strong> ${formatMoney(data.retainedFee)}<br>` : ""}
 <strong style="font-family:Georgia,serif;color:#103e2b">Amount to be refunded:</strong> ${formatMoney(data.refundAmount)}
 </td></tr></table>
-<p style="margin:0 0 16px;font-size:16px;line-height:1.65">A refund of <strong>${formatMoney(data.refundAmount)}</strong> has been initiated to the original payment method used through PayHere. Your bank or card provider may take <strong>${timeframe}</strong> to show the amount in your account.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.65">A refund of <strong>${formatMoney(data.refundAmount)}</strong> has been initiated to the original payment method used through PayHere.${Number(data.retainedFee) > 0 ? ` This is your deposit minus the card payment processing charge (${Number(data.processingFeePercent) || ""}% retained as allowed in our terms).` : ""} Your bank or card provider may take <strong>${timeframe}</strong> to show the amount in your account.</p>
 <p style="margin:0 0 16px;font-size:15px;line-height:1.6">If you have any questions, please contact us at <a href="tel:${phoneE164}" style="color:#103e2b">${escapeHtml(contactPhone)}</a> or <a href="${escapeHtml(ctx.whatsappUrl || "#")}" style="color:#103e2b">WhatsApp</a>.</p>
 <p style="margin:0;font-size:15px;line-height:1.6">We sincerely apologise for the inconvenience.<br><br>Warm regards,<br><strong style="font-family:Georgia,serif;color:#103e2b">The ${property} Team</strong></p>`;
 
@@ -66,7 +68,9 @@ export async function sendBookingDeclinedRefundEmail(pool, payload) {
     `Reference: ${payload.reservationReference}`,
     `Arrival: ${payload.checkIn}`,
     `Departure: ${payload.checkOut}`,
-    `Refund amount: ${formatMoney(payload.refundAmount)}`,
+    Number(payload.retainedFee) > 0
+      ? `Deposit paid: ${formatMoney(payload.paidAmount)}. Processing fee retained: ${formatMoney(payload.retainedFee)}. Refund amount: ${formatMoney(payload.refundAmount)}`
+      : `Refund amount: ${formatMoney(payload.refundAmount)}`,
     "",
     `The refund has been initiated via PayHere. Your bank or card provider may take ${payload.refundTimeframe || "5–10 business days"} to show the amount.`,
     "",
