@@ -41,7 +41,7 @@ import {
   notifyUserInvited,
   notifyUserDeactivated,
 } from "./admin-notifications.js";
-import { getStayLifecycleStatus, scheduleStayLifecycle, runStayLifecycleJob, sendCheckoutFollowUp } from "./stay-lifecycle.js";
+import { getStayLifecycleStatus, scheduleStayLifecycle, runStayLifecycleJob, maybeSendCheckoutFollowUp } from "./stay-lifecycle.js";
 import {
   currentGuest,
   startGuestSession,
@@ -1975,7 +1975,21 @@ app.patch("/api/admin/booking-requests/:id/status", requirePermission("bookings"
         }
       }
     }
-    res.json({ request: updated.rows[0] });
+    let checkoutEmailSent = false;
+    if (fromStatus !== status) {
+      checkoutEmailSent = await maybeSendCheckoutFollowUp(pool, {
+        fromStatus,
+        toStatus: status,
+        booking: (
+          await pool.query(
+            `select id, guest_name as "guestName", guest_email as "guestEmail", checkout_email_sent_at as "checkoutEmailSentAt"
+               from bookings where booking_request_id = $1`,
+            [id],
+          )
+        ).rows[0],
+      });
+    }
+    res.json({ request: updated.rows[0], checkoutEmailSent });
   } catch (error) {
     await client.query("rollback").catch(() => {});
     if (error.status) return res.status(error.status).json({ error: error.message });
@@ -2140,17 +2154,11 @@ app.patch("/api/admin/bookings/:id/status", requirePermission("bookings"), async
     await client.query("commit");
 
     const booking = updated.rows[0];
-    const shouldSendCheckoutEmail =
-      fromStatus === "checked_in" && status === "checked_out" && !booking.checkoutEmailSentAt;
-    let checkoutEmailSent = false;
-    if (shouldSendCheckoutEmail) {
-      try {
-        await sendCheckoutFollowUp(pool, booking);
-        checkoutEmailSent = true;
-      } catch (error) {
-        console.error(`Checkout thank-you email failed for booking ${booking.id}:`, error.message);
-      }
-    }
+    const checkoutEmailSent = await maybeSendCheckoutFollowUp(pool, {
+      fromStatus,
+      toStatus: status,
+      booking,
+    });
 
     res.json({ booking: { id: booking.id, status: booking.status, bookingRequestId: booking.bookingRequestId }, checkoutEmailSent });
   } catch (error) {

@@ -37,6 +37,20 @@ export async function sendCheckoutFollowUp(pool, booking) {
   await pool.query("update bookings set checkout_email_sent_at = now() where id = $1", [booking.id]);
 }
 
+/** After checked_in → checked_out, send thank-you/review email once per booking. */
+export async function maybeSendCheckoutFollowUp(pool, { fromStatus, toStatus, booking }) {
+  const shouldSend =
+    fromStatus === "checked_in" && toStatus === "checked_out" && booking?.id && !booking.checkoutEmailSentAt;
+  if (!shouldSend) return false;
+  try {
+    await sendCheckoutFollowUp(pool, booking);
+    return true;
+  } catch (error) {
+    console.error(`Checkout thank-you email failed for booking ${booking.id}:`, error.message);
+    return false;
+  }
+}
+
 export async function runStayLifecycleJob(pool) {
   const dueQuery = await pool.query(
     `select count(*)::int as count
@@ -96,12 +110,12 @@ export async function runStayLifecycleJob(pool) {
 
   let emailsSent = 0;
   for (const booking of dueForEmail) {
-    try {
-      await sendCheckoutFollowUp(pool, booking);
-      emailsSent += 1;
-    } catch (error) {
-      console.error(`Checkout thank-you email failed for booking ${booking.id}:`, error.message);
-    }
+    const sent = await maybeSendCheckoutFollowUp(pool, {
+      fromStatus: "checked_in",
+      toStatus: "checked_out",
+      booking: { ...booking, checkoutEmailSentAt: null },
+    });
+    if (sent) emailsSent += 1;
   }
   return { dueCheckedIn, checkedOut: dueForEmail.length, autoClosed, emailsSent };
 }
