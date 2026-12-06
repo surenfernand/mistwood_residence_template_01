@@ -45,11 +45,6 @@ export default function RefundPolicy() {
       breadcrumbLabel="Refund Policy"
       toc={TOC}
     >
-      <p>
-        This Refund Policy works together with our{" "}
-        <Link to="/terms-and-conditions">Terms &amp; Conditions</Link>. It is an editable template, not legal advice.
-        Confirm your actual rules and have the final text reviewed before publishing.
-      </p>
       <span className="legal-date">Last updated: {LAST_UPDATED}</span>
 
       <h2 id="overview">Overview</h2>

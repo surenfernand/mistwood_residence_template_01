@@ -25,11 +25,6 @@ export default function PrivacyPolicy() {
       breadcrumbLabel="Privacy Policy"
       toc={TOC}
     >
-      <p>
-        This Privacy Policy applies to the {pub.propertyName} website, booking process, and
-        communications. Please replace any remaining placeholder details and have the final text reviewed before
-        publishing.
-      </p>
       <span className="legal-date">Last updated: {LAST_UPDATED}</span>
 
       <h2 id="information">Information we collect</h2>

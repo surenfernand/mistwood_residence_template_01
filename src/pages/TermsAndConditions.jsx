@@ -32,10 +32,6 @@ export default function TermsAndConditions() {
       breadcrumbLabel="Terms & Conditions"
       toc={TOC}
     >
-      <p>
-        These are editable template terms, not final legal advice. Set your actual cancellation and house rules, and
-        obtain a legal review before publishing.
-      </p>
       <span className="legal-date">Last updated: {LAST_UPDATED}</span>
 
       <h2 id="booking">Bookings &amp; payment</h2>
