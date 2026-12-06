@@ -4,3 +4,4 @@ dist
 *.local
 .env
 /artifacts
+client-guide-assets/

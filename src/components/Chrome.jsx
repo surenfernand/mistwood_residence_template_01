@@ -66,6 +66,7 @@ export function SiteFooter() {
             <NavLink to="/policies">Guest policies</NavLink>
             <NavLink to="/privacy-policy">Privacy policy</NavLink>
             <NavLink to="/terms-and-conditions">Terms &amp; conditions</NavLink>
+            <NavLink to="/refund-policy">Refund policy</NavLink>
             <NavLink to="/review">Leave a review</NavLink>
           </div>
         </div>

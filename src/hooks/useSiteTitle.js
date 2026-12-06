@@ -9,7 +9,7 @@ const HOME_DESCRIPTION =
   "Mistwood Residence — private whole-apartment stay in Nuwara Eliya, Sri Lanka. One residence for your group in the tea hills; book direct at mistwood.lk.";
 const INDEXABLE_PATHS = new Set([
   "/", "/about", "/apartments", "/gallery", "/explore", "/deals", "/contact",
-  "/privacy-policy", "/terms-and-conditions", "/credits",
+  "/privacy-policy", "/terms-and-conditions", "/refund-policy", "/credits",
 ]);
 
 const DESCRIPTIONS = {
@@ -19,6 +19,7 @@ const DESCRIPTIONS = {
   Offers: "Browse current stay offers and minimum-night requirements at Mistwood Residence.",
   "Contact us": "Contact Mistwood Residence or check availability for a private stay in Nuwara Eliya.",
   "Guest policies": "Read Mistwood Residence booking, cancellation, and guest policy information.",
+  "Refund Policy": "How Mistwood Residence handles approved booking refunds, cancellations, and return timing.",
   "Media credits ": "View image and media credits used by Mistwood Residence.",
   "Photographs ": "Browse the Mistwood Residence apartment photo gallery.",
   "Page not found": "The requested Mistwood Residence page could not be found.",

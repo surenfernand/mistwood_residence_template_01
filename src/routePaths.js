@@ -8,6 +8,7 @@ const EXACT_PATHS = new Set([
   "/contact",
   "/privacy-policy",
   "/terms-and-conditions",
+  "/refund-policy",
   "/review",
   "/gallery",
   "/policies",

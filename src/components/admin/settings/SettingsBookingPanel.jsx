@@ -134,6 +134,23 @@ export default function SettingsBookingPanel({ data, onPatch }) {
             min={1}
             max={100}
           />
+          <SettingsToggle
+            label="Retain payment processing on PayHere refunds"
+            description="When you cancel a paid website booking, keep a share of the deposit to cover card processing. Guests receive the rest via PayHere."
+            checked={data.payhereRefundRetainProcessingFee}
+            onChange={setBool("payhereRefundRetainProcessingFee")}
+          />
+          <SettingsStepper
+            label="Refund processing fee"
+            description="Percent of the guest’s PayHere deposit kept when a cancel-and-refund is issued (e.g. 3.5)."
+            value={data.payhereRefundFeePercent}
+            unit="%"
+            onChange={setNum("payhereRefundFeePercent")}
+            min={0}
+            max={100}
+            step={0.5}
+            disabled={!data.payhereRefundRetainProcessingFee}
+          />
         </SettingsCard>
       </div>
 

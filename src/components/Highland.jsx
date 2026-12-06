@@ -110,6 +110,7 @@ export function HighlandFooter() {
           <Link to="/review">Leave a review</Link>
           <Link to="/privacy-policy">Privacy Policy</Link>
           <Link to="/terms-and-conditions">Terms &amp; Conditions</Link>
+          <Link to="/refund-policy">Refund Policy</Link>
         </div>
        
         <div className="mh-touch">

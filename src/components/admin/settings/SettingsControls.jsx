@@ -56,27 +56,28 @@ export function SettingsToggle({ label, description, icon, checked, onChange, di
   );
 }
 
-export function SettingsStepper({ label, description, value, unit, onChange, min = 0, max = 999, step = 1 }) {
+export function SettingsStepper({ label, description, value, unit, onChange, min = 0, max = 999, step = 1, disabled = false }) {
   const bump = (delta) => {
+    if (disabled) return;
     const next = Math.min(max, Math.max(min, Number(value) + delta));
     onChange(next);
   };
 
   return (
-    <div className="settings-stepper">
+    <div className={`settings-stepper${disabled ? " is-disabled" : ""}`}>
       <div className="settings-stepper-copy">
         <strong>{label}</strong>
         {description ? <p>{description}</p> : null}
       </div>
       <div className="settings-stepper-control">
-        <button type="button" aria-label={`Decrease ${label}`} onClick={() => bump(-step)}>
+        <button type="button" aria-label={`Decrease ${label}`} disabled={disabled} onClick={() => bump(-step)}>
           −
         </button>
         <span>
           {value}
           {unit ? <small>{unit}</small> : null}
         </span>
-        <button type="button" aria-label={`Increase ${label}`} onClick={() => bump(step)}>
+        <button type="button" aria-label={`Increase ${label}`} disabled={disabled} onClick={() => bump(step)}>
           +
         </button>
       </div>

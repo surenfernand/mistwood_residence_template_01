@@ -40,6 +40,8 @@ const CAMEL_MAP = {
   instagram_url: "instagramUrl",
   youtube_url: "youtubeUrl",
   telegram_url: "telegramUrl",
+  payhere_refund_fee_percent: "payhereRefundFeePercent",
+  payhere_refund_retain_processing_fee: "payhereRefundRetainProcessingFee",
   updated_at: "updatedAt",
   updated_by_admin_id: "updatedByAdminId",
 };
@@ -57,6 +59,10 @@ function rowToCamel(row) {
   if (out.leadTimeHours != null) out.leadTimeHours = Number(out.leadTimeHours);
   if (out.sameDayBooking != null) out.sameDayBooking = Boolean(out.sameDayBooking);
   if (out.requireDeposit != null) out.requireDeposit = Boolean(out.requireDeposit);
+  if (out.payhereRefundFeePercent != null) out.payhereRefundFeePercent = Number(out.payhereRefundFeePercent);
+  if (out.payhereRefundRetainProcessingFee != null) {
+    out.payhereRefundRetainProcessingFee = Boolean(out.payhereRefundRetainProcessingFee);
+  }
   return out;
 }
 
@@ -126,6 +132,8 @@ const PATCH_MAP = {
   instagramUrl: "instagram_url",
   youtubeUrl: "youtube_url",
   telegramUrl: "telegram_url",
+  payhereRefundFeePercent: "payhere_refund_fee_percent",
+  payhereRefundRetainProcessingFee: "payhere_refund_retain_processing_fee",
 };
 
 export function validateSettingsPatch(patch) {
@@ -136,8 +144,18 @@ export function validateSettingsPatch(patch) {
     if (!(camel in patch)) continue;
     let value = patch[camel];
 
-    if (["sendCustomerBookingEmail", "sendAdminBookingEmail", "sameDayBooking", "requireDeposit"].includes(camel)) {
+    if (["sendCustomerBookingEmail", "sendAdminBookingEmail", "sameDayBooking", "requireDeposit", "payhereRefundRetainProcessingFee"].includes(camel)) {
       next[snake] = Boolean(value);
+      continue;
+    }
+
+    if (camel === "payhereRefundFeePercent") {
+      const n = Number(value);
+      if (!Number.isFinite(n) || n < 0 || n > 100) {
+        errors.push("PayHere refund fee percent must be between 0 and 100.");
+      } else {
+        next[snake] = Math.round(n * 100) / 100;
+      }
       continue;
     }
 

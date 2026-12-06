@@ -67,6 +67,8 @@ export function createSettingsUiState() {
       checkOutTime: "11:00",
       requireDeposit: true,
       depositPercent: 30,
+      payhereRefundFeePercent: 3.5,
+      payhereRefundRetainProcessingFee: true,
       cancellationPolicy:
         "Free cancellation up to 3 days before check-in. Cancellations made within 3 days of check-in are charged 100% of the first night.",
     },

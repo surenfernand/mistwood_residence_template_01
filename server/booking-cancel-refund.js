@@ -1,5 +1,5 @@
 import { issuePayhereRefund } from "./payhere-refund.js";
-import { computePayhereGuestRefund } from "./payhere-refund-breakdown.js";
+import { computePayhereGuestRefund, loadRefundPolicy } from "./payhere-refund-breakdown.js";
 import { sendBookingDeclinedRefundEmail } from "./booking-declined-refund-email.js";
 
 const WEBSITE_SOURCE = "website";
@@ -87,11 +87,13 @@ export async function loadCancelAndRefundContext(client, requestId) {
     acceptedRefund,
   });
 
+  const refundPolicy = await loadRefundPolicy(client);
+
   const depositPaid = payment ? Number(payment.amount) : 0;
   let breakdown = null;
   if (payment && depositPaid > 0) {
     try {
-      breakdown = computePayhereGuestRefund(depositPaid);
+      breakdown = computePayhereGuestRefund(depositPaid, refundPolicy);
     } catch {
       breakdown = null;
     }
@@ -205,7 +207,8 @@ export async function cancelAndRefundBookingRequest(pool, requestId, adminId) {
   client.release();
 
   const { ctx, refundRowId } = locked;
-  const breakdown = ctx.refundBreakdown || computePayhereGuestRefund(Number(ctx.payment.amount));
+    const refundPolicy = await loadRefundPolicy(pool);
+    const breakdown = ctx.refundBreakdown || computePayhereGuestRefund(Number(ctx.payment.amount), refundPolicy);
   const payherePaymentId = ctx.payment.transactionReference || ctx.payment.reference;
   let payhereResult;
   try {

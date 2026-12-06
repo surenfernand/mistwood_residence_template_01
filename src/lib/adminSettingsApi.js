@@ -45,6 +45,9 @@ export function apiSettingsToUiState(api) {
       sameDayBooking: api.sameDayBooking ?? base.booking.sameDayBooking,
       leadTimeHours: api.leadTimeHours ?? base.booking.leadTimeHours,
       requireDeposit: api.requireDeposit ?? base.booking.requireDeposit,
+      payhereRefundFeePercent: api.payhereRefundFeePercent ?? base.booking.payhereRefundFeePercent,
+      payhereRefundRetainProcessingFee:
+        api.payhereRefundRetainProcessingFee ?? base.booking.payhereRefundRetainProcessingFee,
       cancellationPolicy: api.cancellationPolicy ?? base.booking.cancellationPolicy,
     },
     notifications: {
@@ -92,6 +95,8 @@ export function uiDraftToApiFields(draft) {
     sameDayBooking: b.sameDayBooking,
     leadTimeHours: b.leadTimeHours,
     requireDeposit: b.requireDeposit,
+    payhereRefundFeePercent: b.payhereRefundFeePercent,
+    payhereRefundRetainProcessingFee: b.payhereRefundRetainProcessingFee,
     cancellationPolicy: b.cancellationPolicy,
     adminAlertEmail: n.adminAlertEmail,
     mailFromName: n.senderName,

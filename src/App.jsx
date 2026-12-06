@@ -13,6 +13,7 @@ import Contact from "./pages/Contact.jsx";
 import Policies from "./pages/Policies.jsx";
 import PrivacyPolicy from "./pages/PrivacyPolicy.jsx";
 import TermsAndConditions from "./pages/TermsAndConditions.jsx";
+import RefundPolicy from "./pages/RefundPolicy.jsx";
 import Credits from "./pages/Credits.jsx";
 import NotFound from "./pages/NotFound.jsx";
 import AdminLogin from "./pages/AdminLogin.jsx";
@@ -48,7 +49,7 @@ function LegacyCheckInRedirect() {
 function ScrollManager() {
   const location = useLocation();
   useEffect(() => {
-    const highlandExact = ["/", "/about", "/apartments", "/deals", "/explore", "/contact", "/privacy-policy", "/terms-and-conditions", "/review"].includes(location.pathname)
+    const highlandExact = ["/", "/about", "/apartments", "/deals", "/explore", "/contact", "/privacy-policy", "/terms-and-conditions", "/refund-policy", "/review"].includes(location.pathname)
       || location.pathname.startsWith("/review/");
     const onNotFound = !isKnownAppRoute(location.pathname);
     const highland = highlandExact || onNotFound;
@@ -80,6 +81,7 @@ function AnimatedRoutes() {
         <Route path="/contact" element={<Contact />} />
         <Route path="/privacy-policy" element={<PrivacyPolicy />} />
         <Route path="/terms-and-conditions" element={<TermsAndConditions />} />
+        <Route path="/refund-policy" element={<RefundPolicy />} />
         <Route path="/review" element={<GuestReview />} />
         <Route path="/review/:token" element={<GuestReview />} />
         <Route path="/check-in/:token" element={<LegacyCheckInRedirect />} />
