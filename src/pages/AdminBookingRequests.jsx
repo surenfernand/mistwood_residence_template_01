@@ -8,6 +8,7 @@ const labels = {
   new: "New",
   contacted: "Contacted",
   pending_payment: "Pending Payment",
+  pending_confirmation: "Pending Confirmation",
   confirmed: "Confirmed",
   checked_in: "Checked In",
   checked_out: "Checked Out",
@@ -29,6 +30,11 @@ const nextActions = {
   ],
   pending_payment: [
     ["contacted", "Mark contacted"],
+    ["confirmed", "Confirm stay"],
+    ["declined", "Decline"],
+    ["cancelled", "Cancel"],
+  ],
+  pending_confirmation: [
     ["confirmed", "Confirm stay"],
     ["declined", "Decline"],
     ["cancelled", "Cancel"],
@@ -118,6 +124,19 @@ const Badge = ({ status }) => <span className={`booking-status status-${status}`
 
 function isWebsiteBooking(row) {
   return String(row?.source || "").toLowerCase() === "website";
+}
+
+function isPayhereWebsiteHold(row) {
+  return isWebsiteBooking(row) && row?.status === "pending_payment";
+}
+
+function paymentLabel(status) {
+  const value = String(status || "unpaid").toLowerCase();
+  if (value === "partial") return "Deposit paid";
+  if (value === "paid") return "Paid";
+  if (value === "refunded") return "Refunded";
+  if (value === "pending") return "Pending";
+  return "Unpaid";
 }
 
 function money(amount) {
@@ -273,9 +292,9 @@ export default function AdminBookingRequests() {
 
   const filteredDrawerActions = (request, meta) => (nextActions[request.status] || []).filter(([status]) => {
     if (meta?.canCancelAndRefund) return status === "checked_in";
-    if (isWebsiteBooking(request) && status === "confirmed") return false;
+    if (isPayhereWebsiteHold(request) && status === "confirmed") return false;
     if (meta?.canCancelAndRefund && status === "cancelled") return false;
-    if (isWebsiteBooking(request) && status === "declined") return false;
+    if (isPayhereWebsiteHold(request) && status === "declined") return false;
     return true;
   });
 
@@ -302,6 +321,7 @@ export default function AdminBookingRequests() {
             <Card icon="mail" label="New Requests" value={total("new")} />
             <Card icon="phone" label="Contacted" value={total("contacted")} />
             <Card icon="layers" label="Pending Payment" value={total("pending_payment")} />
+            <Card icon="mail" label="Pending Confirmation" value={total("pending_confirmation")} />
             <Card icon="calendar" label="Confirmed" value={total("confirmed")} />
           </section>
           <section className="booking-list-card">
@@ -309,7 +329,7 @@ export default function AdminBookingRequests() {
               <button type="button" className={!filters.status ? "is-active" : ""} onClick={() => setFilters((v) => ({ ...v, status: "" }))}>
                 All Requests ({data?.total || 0})
               </button>
-              {["new", "contacted", "pending_payment", "confirmed", "declined", "cancelled"].map((s) => (
+              {["new", "contacted", "pending_payment", "pending_confirmation", "confirmed", "declined", "cancelled"].map((s) => (
                 <button key={s} type="button" className={filters.status === s ? "is-active" : ""} onClick={() => setFilters((v) => ({ ...v, status: s }))}>
                   {labels[s]} ({total(s)})
                 </button>
@@ -356,13 +376,14 @@ export default function AdminBookingRequests() {
                     <th>Source</th>
                     <th>Submitted</th>
                     <th>Status</th>
+                    <th>Payment</th>
                     <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {loading ? (
                     <tr>
-                      <td colSpan="9" className="booking-empty">
+                      <td colSpan="10" className="booking-empty">
                         Loading booking requests…
                       </td>
                     </tr>
@@ -402,6 +423,7 @@ export default function AdminBookingRequests() {
                         <td>
                           <Badge status={r.status} />
                         </td>
+                        <td>{paymentLabel(r.paymentStatus)}</td>
                         <td>
                           <div className="booking-actions">
                             <button type="button" title="View request" onClick={() => setDetailId(r.id)}>
@@ -413,7 +435,7 @@ export default function AdminBookingRequests() {
                             <a href={`mailto:${r.email}`} title="Email guest">
                               <Icon name="mail" size={18} />
                             </a>
-                            {!isWebsiteBooking(r) && nextActions[r.status]?.some(([s]) => s === "confirmed") ? (
+                            {!isPayhereWebsiteHold(r) && nextActions[r.status]?.some(([s]) => s === "confirmed") ? (
                               <button type="button" title="Confirm request" onClick={() => applyStatus(r.id, "confirmed")}>
                                 <Icon name="check" size={18} />
                               </button>
@@ -427,8 +449,12 @@ export default function AdminBookingRequests() {
                               >
                                 <Icon name="close" size={18} />
                               </button>
-                            ) : !isWebsiteBooking(r) && nextActions[r.status]?.some(([s]) => s === "declined") ? (
+                            ) : !isPayhereWebsiteHold(r) && nextActions[r.status]?.some(([s]) => s === "declined") ? (
                               <button type="button" className="danger" title="Decline request" onClick={() => applyStatus(r.id, "declined")}>
+                                <Icon name="close" size={18} />
+                              </button>
+                            ) : r.status === "pending_confirmation" ? (
+                              <button type="button" className="danger" title="Cancel request" onClick={() => applyStatus(r.id, "cancelled")}>
                                 <Icon name="close" size={18} />
                               </button>
                             ) : null}
@@ -438,7 +464,7 @@ export default function AdminBookingRequests() {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan="9" className="booking-empty">
+                      <td colSpan="10" className="booking-empty">
                         No booking requests match these filters.
                       </td>
                     </tr>
@@ -504,6 +530,20 @@ export default function AdminBookingRequests() {
                     <span>Source</span>
                     <strong>{request.source}</strong>
                   </div>
+                  <div>
+                    <span>Booking</span>
+                    <strong>{labels[request.status] || request.status}</strong>
+                  </div>
+                  <div>
+                    <span>Payment</span>
+                    <strong>{paymentLabel(request.paymentStatus)}</strong>
+                  </div>
+                  {request.quotedTotal != null ? (
+                    <div>
+                      <span>Total</span>
+                      <strong>{money(request.quotedTotal)}</strong>
+                    </div>
+                  ) : null}
                 </div>
                 <section>
                   <h3>Contact</h3>

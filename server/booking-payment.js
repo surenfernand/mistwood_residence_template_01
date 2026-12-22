@@ -19,6 +19,11 @@ export function buildAdminCheckInUrl(rawToken) {
   return `${siteUrl()}/admin/check-in?token=${encodeURIComponent(rawToken)}`;
 }
 const PAYMENT_HOLD_MINUTES = 15;
+const BOOKING_LOCK_KEY = 87231401;
+
+export async function lockStayCalendar(client) {
+  await client.query("select pg_advisory_xact_lock($1)", [BOOKING_LOCK_KEY]);
+}
 
 export function issueCheckInToken() {
   return crypto.randomBytes(24).toString("base64url");
@@ -108,6 +113,7 @@ export async function cancelPendingRequestsForStay(client, { email, arrive, depa
 }
 
 export async function resumeCheckoutRequest(client, existing, entry) {
+  await lockStayCalendar(client);
   if (await availabilityConflict(client, existing.arrive, existing.depart, existing.id)) {
     throw Object.assign(
       new Error("Those dates are no longer available. Please choose other dates or contact us on WhatsApp."),
@@ -140,7 +146,72 @@ export async function resumeCheckoutRequest(client, existing, entry) {
   return { request: rows[0], quote };
 }
 
+export async function findOpenConfirmationRequest(client, { email, arrive, depart }) {
+  const { rows } = await client.query(
+    `select id, name, phone, guests, arrive::text as arrive, depart::text as depart,
+            quoted_total as "quotedTotal", quoted_deposit as "quotedDeposit",
+            pricing_snapshot as "pricingSnapshot", status
+       from booking_requests
+      where status = 'pending_confirmation'
+        and lower(email) = lower($1)
+        and arrive = $2::date and depart = $3::date
+      order by updated_at desc
+      limit 1`,
+    [email, arrive, depart],
+  );
+  return rows[0] || null;
+}
+
+export async function createBookingRequestWithoutPayment(client, entry) {
+  await lockStayCalendar(client);
+  const existing = await findOpenConfirmationRequest(client, entry);
+  if (existing) {
+    const quote = parseQuoteSnapshot(existing.pricingSnapshot);
+    if (!quote) {
+      throw Object.assign(new Error("Could not load pricing for your earlier booking request."), { status: 500 });
+    }
+    return { request: existing, quote, resumed: true };
+  }
+  if (await availabilityConflict(client, entry.arrive, entry.depart)) {
+    throw Object.assign(new Error("Those dates overlap an existing stay or blocked period. Please choose other dates."), {
+      status: 409,
+    });
+  }
+  const quote = await calculateStayQuote(client, entry.arrive, entry.depart, {
+    selectedOfferId: entry.offerId ?? null,
+  });
+  if (entry.offerId && quote.offerEligibilityReasons?.length) {
+    throw Object.assign(new Error(quote.offerEligibilityReasons.join(" ")), { status: 400, code: "offer_ineligible" });
+  }
+  if (await availabilityConflict(client, entry.arrive, entry.depart)) {
+    throw Object.assign(new Error("Those dates overlap an existing stay or blocked period. Please choose other dates."), {
+      status: 409,
+    });
+  }
+  const { rows } = await client.query(
+    `insert into booking_requests (
+      name, email, phone, note, guests, arrive, depart, status,
+      quoted_total, quoted_deposit, pricing_snapshot, hold_expires_at
+    ) values ($1, $2, $3, $4, $5, $6::date, $7::date, 'pending_confirmation', $8, $9, $10::jsonb, null)
+    returning id, quoted_total as "quotedTotal", quoted_deposit as "quotedDeposit", status`,
+    [
+      entry.name,
+      entry.email,
+      entry.phone,
+      entry.note || null,
+      entry.guests || null,
+      entry.arrive,
+      entry.depart,
+      quote.total,
+      quote.depositAmount,
+      JSON.stringify(quote),
+    ],
+  );
+  return { request: rows[0], quote, resumed: false };
+}
+
 export async function createCheckoutRequest(client, entry) {
+  await lockStayCalendar(client);
   if (await availabilityConflict(client, entry.arrive, entry.depart)) {
     throw Object.assign(new Error("Those dates overlap an existing stay or blocked period. Please choose other dates."), {
       status: 409,
@@ -185,7 +256,7 @@ export async function ensureBookingForPaidRequest(client, requestId, quote) {
   if (existing.length) return { bookingId: existing[0].id, rawToken: null };
 
   const { rows: requests } = await client.query(
-    "select id, name, email, phone, source, guests, arrive, depart from booking_requests where id = $1",
+    "select id, name, email, phone, source, guests, arrive::text as arrive, depart::text as depart from booking_requests where id = $1",
     [requestId],
   );
   if (!requests.length) return null;
@@ -227,8 +298,10 @@ async function availabilityConflict(client, arrive, depart, excludeRequestId = n
        where daterange(start_date,end_date,'[)') && daterange($1::date,$2::date,'[)')
      union all
      select 1 from booking_requests
-       where status = 'pending_payment'
-         and hold_expires_at > now()
+       where (
+           (status = 'pending_payment' and hold_expires_at > now())
+           or status = 'pending_confirmation'
+         )
          and ($3::bigint is null or id <> $3::bigint)
          and daterange(arrive,depart,'[)') && daterange($1::date,$2::date,'[)')
      limit 1`,
@@ -304,6 +377,7 @@ export async function fulfillPayherePayment(pool, body, { skipSignatureCheck = f
         await notifyNeedsAttention(pool, request.id).catch((e) => console.error("Expired hold notification failed:", e.message));
         return { expired: true, requestId: request.id };
       }
+      await lockStayCalendar(client);
       if (await availabilityConflict(client, request.arrive, request.depart, request.id)) {
         await client.query(
           "update booking_requests set needs_attention = true, status = 'pending_payment', updated_at = now() where id = $1",

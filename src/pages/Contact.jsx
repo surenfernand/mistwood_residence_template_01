@@ -369,8 +369,10 @@ export default function Contact() {
   const [paymentConfirmed, setPaymentConfirmed] = useState(null);
   const [pendingResume, setPendingResume] = useState(null);
   const [forceNewBooking, setForceNewBooking] = useState(false);
+  const [requestConfirmation, setRequestConfirmation] = useState(null);
   const payRef = useRef(null);
   const enquiryFormRef = useRef(null);
+  const paymentsEnabled = pub.onlinePaymentsEnabled === true;
 
   useSiteTitle("Contact us");
 
@@ -439,6 +441,7 @@ export default function Contact() {
   }, [offerParam, offerLoading, selectedOffer?.id]);
 
   useEffect(() => {
+    if (!paymentsEnabled) return undefined;
     const status = params.get("payment");
     if (status !== "return" && status !== "cancel") return;
 
@@ -528,7 +531,7 @@ export default function Contact() {
     return () => {
       active = false;
     };
-  }, [params, setSearchParams]);
+  }, [params, setSearchParams, paymentsEnabled]);
 
   const offerEligibility = useMemo(() => {
     if (!selectedOffer || !stay?.start || !stay?.end) return { eligible: null, reasons: [] };
@@ -573,7 +576,7 @@ export default function Contact() {
   }, [stay, selectedOffer?.id]);
 
   useEffect(() => {
-    if (step === "payment") payRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (step === "payment" || step === "requested") payRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [step]);
 
   const updateGuest = (event) => {
@@ -629,19 +632,21 @@ export default function Contact() {
     setConfirmError("");
     setForceNewBooking(false);
     setPendingResume(null);
-    try {
-      const pending = await lookupPendingPayment({
-        email: guest.email.trim(),
-        arrive: isoDay(stay.start),
-        depart: isoDay(stay.end),
-      });
-      if (pending) {
-        setPendingResume(pending);
-        setDialog("resume-booking");
-        return;
+    if (paymentsEnabled) {
+      try {
+        const pending = await lookupPendingPayment({
+          email: guest.email.trim(),
+          arrive: isoDay(stay.start),
+          depart: isoDay(stay.end),
+        });
+        if (pending) {
+          setPendingResume(pending);
+          setDialog("resume-booking");
+          return;
+        }
+      } catch {
+        /* continue to standard confirm */
       }
-    } catch {
-      /* continue to standard confirm */
     }
     setDialog("confirm");
   };
@@ -673,19 +678,31 @@ export default function Contact() {
       if (forceNewBooking) payload.forceNew = true;
       data = await send("/api/bookings", payload);
       setQuote(data.quote);
-      setPaymentOrderId(data.paymentOrderId);
+      setPaymentOrderId(data.paymentOrderId || "");
       setForceNewBooking(false);
-      saveCheckoutSession({
-        paymentOrderId: data.paymentOrderId,
-        quote: data.quote,
-        arrive: payload.arrive,
-        depart: payload.depart,
-        guests: payload.guests,
-        guestName: payload.name,
-        guestEmail: payload.email,
-      });
-      if (data.resumed) {
-        setPayNotice("We found your earlier booking for these dates. Continue below to pay your deposit.");
+      if (data.onlinePaymentsEnabled) {
+        saveCheckoutSession({
+          paymentOrderId: data.paymentOrderId,
+          quote: data.quote,
+          arrive: payload.arrive,
+          depart: payload.depart,
+          guests: payload.guests,
+          guestName: payload.name,
+          guestEmail: payload.email,
+        });
+        if (data.resumed) {
+          setPayNotice("We found your earlier booking for these dates. Continue below to pay your deposit.");
+        }
+      } else {
+        setRequestConfirmation({
+          id: data.id,
+          apartment: data.apartment || pub.propertyName || "Mistwood Residence",
+          arrive: data.arrive || payload.arrive,
+          depart: data.depart || payload.depart,
+          guests: data.guests || payload.guests,
+          total: data.quote?.total,
+          bookingStatus: data.bookingStatus || "pending_confirmation",
+        });
       }
     } catch (error) {
       setConfirmError(error.message);
@@ -695,7 +712,9 @@ export default function Contact() {
     setSending(false);
     setNotice("");
     setPayNotice("");
-    if (!data.quote?.requireDeposit || Number(data.quote?.depositAmount) <= 0) {
+    if (!data.onlinePaymentsEnabled) {
+      setStep("requested");
+    } else if (!data.quote?.requireDeposit || Number(data.quote?.depositAmount) <= 0) {
       setPayNotice("Your booking request is recorded. No deposit is required — we will confirm by email.");
       setStep("details");
     } else {
@@ -898,7 +917,31 @@ export default function Contact() {
                 onRemove={clearSelectedOffer}
               />
             ) : null}
-            {step === "details" ? (
+            {step === "requested" && requestConfirmation ? (
+            <div className="booking-wrap pay-step" ref={payRef}>
+              <div className="pay-success-panel" role="status">
+                <p className="pay-success-symbol" aria-hidden="true">✦</p>
+                <span className="eyebrow">Booking request received</span>
+                <h3>Your booking request has been received.</h3>
+                <p>
+                  Your reservation is currently pending confirmation. Mistwood Residence will contact you once your booking has been confirmed.
+                </p>
+                <div className="price-panel" style={{ marginTop: 8 }}>
+                  <div className="price-row"><span>Reference</span><span>BR-{requestConfirmation.id}</span></div>
+                  <div className="price-row"><span>Apartment</span><span>{requestConfirmation.apartment}</span></div>
+                  <div className="price-row"><span>Check-in</span><span>{formatStay(parseDay(requestConfirmation.arrive))}</span></div>
+                  <div className="price-row"><span>Check-out</span><span>{formatStay(parseDay(requestConfirmation.depart))}</span></div>
+                  <div className="price-row"><span>Guests</span><span>{guestLabel(String(requestConfirmation.guests || guests))}</span></div>
+                  <div className="price-row"><span>Total price</span><span>{money(requestConfirmation.total)}</span></div>
+                  <div className="price-row"><span>Booking status</span><span>Pending confirmation</span></div>
+                </div>
+                <div className="pay-actions">
+                  <Link className="btn" to="/">Return home</Link>
+                  <a className="pay-back" href={pub.whatsappUrl || `https://wa.me/${(pub.contactPhone || "").replace(/\D/g, "")}`}>Message us on WhatsApp</a>
+                </div>
+              </div>
+            </div>
+            ) : step === "details" ? (
             <form className="booking-wrap booking-demo" onSubmit={book}>
               <fieldset className="booking-fields" disabled={sending}>
               <div className="booking-grid">
@@ -943,15 +986,17 @@ export default function Contact() {
                 <p className="notice booking-notice" aria-live="polite">
                   {quote.nights} night(s) · {money(quote.total)} total
                   {quote.appliedOffer?.name ? ` · ${quote.appliedOffer.name} applied` : ""}
-                  {quote.requireDeposit && Number(quote.depositAmount) > 0
+                  {paymentsEnabled && quote.requireDeposit && Number(quote.depositAmount) > 0
                     ? ` · ${money(quote.depositAmount)} deposit (${quote.depositPercent ?? 0}%)`
-                    : " · no deposit due now"}
+                    : paymentsEnabled
+                      ? " · no deposit due now"
+                      : " · payment is not taken online"}
                 </p>
               ) : null}
               <p aria-live="polite" className="notice booking-notice">{notice}</p>
               </fieldset>
             </form>
-            ) : (stay?.start && stay?.end) || paymentReturn === "checking" || paymentReturn === "success" ? (
+            ) : paymentsEnabled && ((stay?.start && stay?.end) || paymentReturn === "checking" || paymentReturn === "success") ? (
             <div className="booking-wrap pay-step" ref={payRef}>
               {paymentReturn === "checking" ? (
                 <div className="pay-success-panel" role="status">
@@ -1122,8 +1167,12 @@ export default function Contact() {
         </BookingDialog>
       ) : null}
       {dialog === "confirm" && stay?.start && stay?.end ? (
-        <BookingDialog titleId="booking-confirm-title" title="Confirm your stay" kicker="Review before sending" busy={sending} onDismiss={dismissDialog}>
-          <p className="booking-dialog-lead">Check the dates and contact details below. Nothing is sent until you choose Continue.</p>
+        <BookingDialog titleId="booking-confirm-title" title={paymentsEnabled ? "Confirm your stay" : "Review booking"} kicker="Review before sending" busy={sending} onDismiss={dismissDialog}>
+          <p className="booking-dialog-lead">
+            {paymentsEnabled
+              ? "Check the dates and contact details below. Nothing is sent until you choose Continue."
+              : "Check the dates and contact details below. Nothing is sent until you submit this booking request."}
+          </p>
           <dl className="booking-dialog-list">
             <div><dt>Arrival</dt><dd>{formatStay(stay.start)}</dd></div>
             <div><dt>Departure</dt><dd>{formatStay(stay.end)}</dd></div>
@@ -1139,17 +1188,25 @@ export default function Contact() {
                 <dd>{selectedOffer.name}</dd>
               </div>
             ) : null}
+            {Number.isFinite(Number(quote?.total)) ? (
+              <div>
+                <dt>Total price</dt>
+                <dd>{money(quote.total)}</dd>
+              </div>
+            ) : null}
           </dl>
           {sending ? (
             <div className="booking-dialog-loading" role="status">
               <span className="booking-spinner" aria-hidden="true" />
-              <span>Saving your reservation…</span>
+              <span>{paymentsEnabled ? "Saving your reservation…" : "Submitting your booking request…"}</span>
             </div>
           ) : null}
           {confirmError ? <p className="booking-dialog-error" role="alert">{confirmError}</p> : null}
           <div className="booking-dialog-actions">
             <button className="booking-dialog-cancel" type="button" onClick={dismissDialog} disabled={sending}>Cancel</button>
-            <button className="btn" type="button" onClick={confirmBooking} disabled={sending}>Continue <span aria-hidden="true">↗</span></button>
+            <button className="btn" type="button" onClick={confirmBooking} disabled={sending}>
+              {paymentsEnabled ? "Continue" : "Submit Booking Request"} <span aria-hidden="true">↗</span>
+            </button>
           </div>
         </BookingDialog>
       ) : null}

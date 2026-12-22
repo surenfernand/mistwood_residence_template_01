@@ -134,6 +134,7 @@ export function monthWeeks(month) {
 
 export function paymentLabelForStatus(status) {
   if (status === "confirmed") return "Paid";
+  if (status === "pending_confirmation") return "Unpaid";
   if (status === "pending_payment") return "Payment pending";
   if (status === "contacted") return "Contacted";
   if (status === "new") return "New request";
@@ -143,6 +144,7 @@ export function paymentLabelForStatus(status) {
 export function statusBadgeLabel(status) {
   if (status === "confirmed") return "Confirmed";
   if (status === "blocked") return "Blocked";
+  if (status === "pending_confirmation") return "Pending Confirmation";
   if (status === "pending_payment" || status === "new" || status === "contacted") return "Pending";
   return status || "—";
 }

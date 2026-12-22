@@ -15,8 +15,11 @@ import { renderCheckoutThankYouPreviewHtml } from "./checkout-thank-you-email.js
 import { renderBookingAdminNotificationPreviewHtml } from "./booking-admin-notification-email.js";
 import { calculateStayQuote, estimateStayTotal } from "./pricing.js";
 import { buildPayhereFields, payhereCheckoutUrl, payhereConfigured } from "./payhere.js";
+import { onlinePaymentsEnabled } from "./online-payments.js";
+import { sendBookingRequestAdminNotification, sendBookingRequestToGuest } from "./booking-request-email.js";
 import {
   cancelPendingRequestsForStay,
+  createBookingRequestWithoutPayment,
   createCheckoutRequest,
   findPendingByPaymentOrderId,
   findResumableBookingRequest,
@@ -26,6 +29,7 @@ import {
   resumeCheckoutRequest,
   buildAdminCheckInUrl,
   issueCheckInToken,
+  lockStayCalendar,
 } from "./booking-payment.js";
 import { checkInTransition, describeCheckInState } from "./check-in.js";
 import { cancelAndRefundBookingRequest, loadCancelAndRefundContext } from "./booking-cancel-refund.js";
@@ -665,7 +669,7 @@ app.post("/api/admin/auth/logout", async (req, res) => {
 app.get("/api/admin/dashboard", requirePermission("dashboard"), async (_req, res, next) => {
   try {
     const [newRequests, unansweredEnquiries, arrivals, departures, confirmed, revenue, recentBookingRequests, upcomingStays] = await Promise.all([
-      pool.query("select count(*)::int as count from booking_requests where status = 'new'"),
+      pool.query("select count(*)::int as count from booking_requests where status in ('new', 'pending_confirmation')"),
       pool.query("select count(*)::int as count from enquiries where status in ('new', 'in_progress')"),
       pool.query("select count(*)::int as count from bookings where check_in = (now() at time zone 'Asia/Colombo')::date and status = 'confirmed'"),
       pool.query("select count(*)::int as count from bookings where check_out = (now() at time zone 'Asia/Colombo')::date and status = 'checked_in'"),
@@ -721,9 +725,9 @@ app.post("/api/admin/notifications/read-all", requirePermission("dashboard"), as
   }
 });
 
-const bookingRequestStatuses = ["new", "contacted", "pending_payment", "confirmed", "checked_in", "checked_out", "cancelled", "declined"];
+const bookingRequestStatuses = ["new", "contacted", "pending_payment", "pending_confirmation", "confirmed", "checked_in", "checked_out", "cancelled", "declined"];
 const bookingStatusTransitions = {
-  new: ["contacted", "pending_payment", "confirmed", "declined", "cancelled"], contacted: ["new", "pending_payment", "confirmed", "declined", "cancelled"], pending_payment: ["contacted", "confirmed", "cancelled", "declined"], confirmed: ["checked_in", "cancelled"], checked_in: ["checked_out"], checked_out: [], cancelled: [], declined: [],
+  new: ["contacted", "pending_payment", "confirmed", "declined", "cancelled"], contacted: ["new", "pending_payment", "confirmed", "declined", "cancelled"], pending_payment: ["contacted", "confirmed", "cancelled", "declined"], pending_confirmation: ["confirmed", "declined", "cancelled"], confirmed: ["checked_in", "cancelled"], checked_in: ["checked_out"], checked_out: [], cancelled: [], declined: [],
 };
 
 app.get("/api/admin/booking-requests", requirePermission("bookings"), async (req, res, next) => {
@@ -741,10 +745,11 @@ app.get("/api/admin/booking-requests", requirePermission("bookings"), async (req
       pool.query(
         `with filtered as (
             select id, name, email, phone, note, guests, arrive::text as arrive, depart::text as depart,
-                   source, status, created_at as "createdAt", status_changed_at as "statusChangedAt"
+                   source, status, quoted_total as "quotedTotal", created_at as "createdAt", status_changed_at as "statusChangedAt"
               from booking_requests ${where}
            )
            select filtered.*,
+                  coalesce(stay.payment_status, 'unpaid') as "paymentStatus",
                   exists (
                     select 1
                       from bookings b
@@ -762,6 +767,7 @@ app.get("/api/admin/booking-requests", requirePermission("bookings"), async (req
                        )
                   ) as "canCancelAndRefund"
              from filtered
+             left join bookings stay on stay.booking_request_id = filtered.id
             order by "createdAt" desc
             limit $${values.length + 1} offset $${values.length + 2}`,
         [...values, limit, offset],
@@ -803,7 +809,13 @@ app.get("/api/admin/booking-requests/:id", requirePermission("bookings"), async 
   const client = await pool.connect();
   try {
     const [request, history] = await Promise.all([
-      client.query('select id, name, email, phone, note, guests, arrive::text as arrive, depart::text as depart, source, status, created_at as "createdAt", status_changed_at as "statusChangedAt" from booking_requests where id = $1', [id]),
+      client.query(`select br.id, br.name, br.email, br.phone, br.note, br.guests, br.arrive::text as arrive, br.depart::text as depart,
+                           br.source, br.status, br.quoted_total as "quotedTotal",
+                           coalesce(b.payment_status, 'unpaid') as "paymentStatus",
+                           br.created_at as "createdAt", br.status_changed_at as "statusChangedAt"
+                      from booking_requests br
+                      left join bookings b on b.booking_request_id = br.id
+                     where br.id = $1`, [id]),
       client.query('select from_status as "fromStatus", to_status as "toStatus", changed_at as "changedAt" from booking_request_status_history where booking_request_id = $1 order by changed_at desc', [id]),
     ]);
     if (!request.rowCount) return res.status(404).json({ error: "Booking request not found." });
@@ -837,7 +849,7 @@ app.get("/api/admin/availability", requirePermission("dashboard", "availability"
   const start = `${month}-01`;
   try {
     const [requests, blocks] = await Promise.all([
-      pool.query("select id, name, arrive::text as arrive, depart::text as depart, status from booking_requests where arrive < ($1::date + interval '1 month') and depart > $1::date and status in ('new', 'contacted', 'pending_payment', 'confirmed') order by arrive", [start]),
+      pool.query("select id, name, arrive::text as arrive, depart::text as depart, status from booking_requests where arrive < ($1::date + interval '1 month') and depart > $1::date and status in ('new', 'contacted', 'pending_payment', 'pending_confirmation', 'confirmed') order by arrive", [start]),
       pool.query("select id, start_date::text as \"startDate\", end_date::text as \"endDate\", reason from availability_blocks where start_date < ($1::date + interval '1 month') and end_date > $1::date order by start_date", [start]),
     ]);
     res.json({ month, requests: requests.rows, blocks: blocks.rows });
@@ -852,7 +864,7 @@ async function blockRangeConflict(pool, startDate, endDate, exceptBlockId = null
   const { rowCount } = await pool.query(
     `select 1 from bookings where status in ('confirmed','checked_in') and daterange(check_in,check_out,'[)') && daterange($1::date,$2::date,'[)')
      union all ${blockClause}
-     union all select 1 from booking_requests where status in ('new','contacted','pending_payment','confirmed') and daterange(arrive,depart,'[)') && daterange($1::date,$2::date,'[)')
+     union all select 1 from booking_requests where status in ('new','contacted','pending_payment','pending_confirmation','confirmed') and daterange(arrive,depart,'[)') && daterange($1::date,$2::date,'[)')
      limit 1`,
     params,
   );
@@ -900,7 +912,7 @@ app.get("/api/availability", async (_req, res, next) => {
   try {
     const [bookings, pendingRequests, blocks] = await Promise.all([
       pool.query("select check_in::text as start, check_out::text as end, 'booked' as type from bookings where status in ('confirmed','checked_in')"),
-      pool.query("select arrive::text as start, depart::text as end, 'pending' as type from booking_requests where status = 'pending_payment' and hold_expires_at > now()"),
+      pool.query("select arrive::text as start, depart::text as end, 'pending' as type from booking_requests where (status = 'pending_payment' and hold_expires_at > now()) or status = 'pending_confirmation'"),
       pool.query("select start_date::text as start, end_date::text as end, 'blocked' as type from availability_blocks"),
     ]);
     res.json({ unavailable: [...bookings.rows, ...pendingRequests.rows, ...blocks.rows] });
@@ -942,6 +954,9 @@ app.get("/api/payments/payhere/return", (_req, res) => {
 });
 
 app.post("/api/payments/payhere/init", async (req, res, next) => {
+  if (!onlinePaymentsEnabled()) {
+    return res.status(503).json({ error: "Online payment is currently disabled. Please submit a booking request instead." });
+  }
   const testBypass = process.env.PAYHERE_TEST_BYPASS === "true";
   if (!payhereConfigured() && !testBypass) {
     return res.status(503).json({ error: "Online payment is not configured yet. Please contact us on WhatsApp." });
@@ -1222,13 +1237,25 @@ app.post("/api/admin/bookings/:id/payments", requirePermission("payments"), asyn
   }
 });
 
-async function availabilityConflict(client, arrive, depart, exceptBookingId = null) {
+async function availabilityConflict(client, arrive, depart, exceptBookingId = null, exceptRequestId = null) {
   const bookingClause = exceptBookingId
     ? "select 1 from bookings where status in ('confirmed','checked_in') and id <> $3 and daterange(check_in,check_out,'[)') && daterange($1::date,$2::date,'[)')"
     : "select 1 from bookings where status in ('confirmed','checked_in') and daterange(check_in,check_out,'[)') && daterange($1::date,$2::date,'[)')";
-  const params = exceptBookingId ? [arrive, depart, exceptBookingId] : [arrive, depart];
+  const params = exceptBookingId
+    ? [arrive, depart, exceptBookingId, exceptRequestId]
+    : [arrive, depart, exceptRequestId];
+  const requestParam = exceptBookingId ? "$4" : "$3";
   const { rowCount } = await client.query(
-    `${bookingClause} union all select 1 from availability_blocks where daterange(start_date,end_date,'[)') && daterange($1::date,$2::date,'[)') limit 1`,
+    `${bookingClause}
+     union all select 1 from availability_blocks where daterange(start_date,end_date,'[)') && daterange($1::date,$2::date,'[)')
+     union all select 1 from booking_requests
+       where (
+           (status = 'pending_payment' and hold_expires_at > now())
+           or status = 'pending_confirmation'
+         )
+         and (${requestParam}::bigint is null or id <> ${requestParam}::bigint)
+         and daterange(arrive,depart,'[)') && daterange($1::date,$2::date,'[)')
+     limit 1`,
     params,
   );
   return Boolean(rowCount);
@@ -1236,7 +1263,14 @@ async function availabilityConflict(client, arrive, depart, exceptBookingId = nu
 
 function dayValue(value) {
   if (!value) return "";
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  if (value instanceof Date) {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Colombo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(value);
+  }
   return String(value).slice(0, 10);
 }
 
@@ -1249,7 +1283,7 @@ async function ensureBookingForRequest(client, requestId) {
   const { rows: existing } = await client.query("select id from bookings where booking_request_id = $1", [requestId]);
   if (existing.length) return existing[0].id;
   const { rows: requests } = await client.query(
-    "select id, name, email, phone, source, guests, arrive, depart from booking_requests where id = $1",
+    "select id, name, email, phone, source, guests, arrive::text as arrive, depart::text as depart from booking_requests where id = $1",
     [requestId],
   );
   if (!requests.length) return null;
@@ -1257,8 +1291,12 @@ async function ensureBookingForRequest(client, requestId) {
   const arrive = dayValue(request.arrive);
   const depart = dayValue(request.depart);
   if (!isDay(arrive) || !isDay(depart) || depart <= arrive) throw Object.assign(new Error("Request has invalid stay dates."), { status: 400 });
-  if (await availabilityConflict(client, arrive, depart)) throw Object.assign(new Error("Those dates conflict with an existing stay or block."), { status: 409 });
-  const quote = await calculateStayQuote(client, arrive, depart);
+  if (await availabilityConflict(client, arrive, depart, null, requestId)) throw Object.assign(new Error("Those dates conflict with an existing stay or block."), { status: 409 });
+  const { rows: snapshotRows } = await client.query("select pricing_snapshot, quoted_total from booking_requests where id = $1", [requestId]);
+  const storedQuote = snapshotRows[0]?.pricing_snapshot;
+  const quote = storedQuote
+    ? (typeof storedQuote === "string" ? JSON.parse(storedQuote) : storedQuote)
+    : await calculateStayQuote(client, arrive, depart);
   const nightly = quote.nights ? quote.total / quote.nights : quote.total;
   const guests = parseGuestCount(request.guests);
   const rawCheckInToken = issueCheckInToken();
@@ -1737,7 +1775,7 @@ app.patch("/api/admin/users/:id", requirePermission("users"), async (req, res, n
 
 app.get("/api/settings/public", async (_req, res, next) => {
   try {
-    res.json({ settings: await getPublicSettings(pool) });
+    res.json({ settings: { ...(await getPublicSettings(pool)), onlinePaymentsEnabled: onlinePaymentsEnabled() } });
   } catch (error) {
     next(error);
   }
@@ -1936,6 +1974,9 @@ app.patch("/api/admin/booking-requests/:id/status", requirePermission("bookings"
         return res.status(400).json({ error: "Website bookings are confirmed automatically after PayHere payment." });
       }
     }
+    if (status === "confirmed" && fromStatus === "pending_confirmation") {
+      await lockStayCalendar(client);
+    }
     if (status === "cancelled" && fromStatus === "confirmed") {
       const refundContext = await loadCancelAndRefundContext(client, id);
       if (refundContext?.canCancelAndRefund) {
@@ -2082,6 +2123,7 @@ app.post("/api/admin/bookings", requirePermission("bookings"), async (req, res, 
   const client = await pool.connect();
   try {
     await client.query("begin");
+    await lockStayCalendar(client);
     if (await availabilityConflict(client, entry.checkIn, entry.checkOut)) {
       await client.query("rollback");
       return res.status(409).json({ error: "Those dates conflict with an existing stay or block." });
@@ -2296,18 +2338,23 @@ app.post("/api/bookings", async (req, res) => {
     let request;
     let quote;
     let resumed = false;
-    if (!forceNew) {
-      const existing = await findResumableBookingRequest(client, entry);
-      if (existing) {
-        ({ request, quote } = await resumeCheckoutRequest(client, existing, entry));
-        resumed = true;
+    const paymentsEnabled = onlinePaymentsEnabled();
+    if (!paymentsEnabled) {
+      ({ request, quote, resumed } = await createBookingRequestWithoutPayment(client, entry));
+    } else {
+      if (!forceNew) {
+        const existing = await findResumableBookingRequest(client, entry);
+        if (existing) {
+          ({ request, quote } = await resumeCheckoutRequest(client, existing, entry));
+          resumed = true;
+        }
       }
-    }
-    if (!resumed) {
-      if (forceNew) {
-        await cancelPendingRequestsForStay(client, entry);
+      if (!resumed) {
+        if (forceNew) {
+          await cancelPendingRequestsForStay(client, entry);
+        }
+        ({ request, quote } = await createCheckoutRequest(client, entry));
       }
-      ({ request, quote } = await createCheckoutRequest(client, entry));
     }
     await client.query("commit");
     if (!resumed) {
@@ -2321,11 +2368,46 @@ app.post("/api/bookings", async (req, res) => {
         console.error("Booking request in-app notification failed:", notifyError.message);
       }
     }
+    if (!paymentsEnabled && !resumed) {
+      const settings = contactFromSettings(await getSiteSettings(pool));
+      const emailPayload = {
+        requestId: request.id,
+        guestName: entry.name,
+        guestEmail: entry.email,
+        guestPhone: entry.phone,
+        guests: entry.guests,
+        checkIn: entry.arrive,
+        checkOut: entry.depart,
+        total: quote.total,
+        apartment: settings.propertyName || "Mistwood Residence",
+      };
+      if (settings.sendCustomerBookingEmail) {
+        try {
+          await sendBookingRequestToGuest(pool, emailPayload);
+        } catch (emailError) {
+          console.error("Guest booking request email failed:", emailError.message);
+        }
+      }
+      if (settings.sendAdminBookingEmail) {
+        try {
+          await sendBookingRequestAdminNotification(pool, emailPayload);
+        } catch (emailError) {
+          console.error("Admin booking request email failed:", emailError.message);
+        }
+      }
+    }
     res.status(resumed ? 200 : 201).json({
       id: request.id,
-      paymentOrderId: request.paymentOrderId,
+      paymentOrderId: paymentsEnabled ? request.paymentOrderId : null,
       quote,
-      payhereReady: payhereConfigured(),
+      payhereReady: paymentsEnabled && payhereConfigured(),
+      onlinePaymentsEnabled: paymentsEnabled,
+      bookingStatus: paymentsEnabled ? "pending_payment" : "pending_confirmation",
+      paymentStatus: "unpaid",
+      apartment: contactFromSettings(await getSiteSettings(pool)).propertyName || "Mistwood Residence",
+      arrive: entry.arrive,
+      depart: entry.depart,
+      guests: entry.guests,
       resumed,
     });
   } catch (error) {

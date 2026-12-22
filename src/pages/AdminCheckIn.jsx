@@ -18,6 +18,7 @@ const REQUEST_STATUS = {
   new: "New",
   contacted: "Contacted",
   pending_payment: "Pending payment",
+  pending_confirmation: "Pending confirmation",
   confirmed: "Confirmed",
   checked_in: "Checked in",
   cancelled: "Cancelled",
