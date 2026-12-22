@@ -1281,7 +1281,14 @@ function parseGuestCount(value) {
 
 async function ensureBookingForRequest(client, requestId) {
   const { rows: existing } = await client.query("select id from bookings where booking_request_id = $1", [requestId]);
-  if (existing.length) return existing[0].id;
+  if (existing.length) {
+    const rawCheckInToken = issueCheckInToken();
+    await client.query(
+      "update bookings set check_in_token_hash = $1, qr_issued_at = now(), updated_at = now() where id = $2",
+      [tokenHash(rawCheckInToken), existing[0].id],
+    );
+    return { bookingId: existing[0].id, rawToken: rawCheckInToken };
+  }
   const { rows: requests } = await client.query(
     "select id, name, email, phone, source, guests, arrive::text as arrive, depart::text as depart from booking_requests where id = $1",
     [requestId],
@@ -1321,7 +1328,7 @@ async function ensureBookingForRequest(client, requestId) {
       tokenHash(rawCheckInToken),
     ],
   );
-  return rows[0].id;
+  return { bookingId: rows[0].id, rawToken: rawCheckInToken };
 }
 
 async function syncBookingStatusForRequest(client, requestId, requestStatus) {
@@ -1984,7 +1991,8 @@ app.patch("/api/admin/booking-requests/:id/status", requirePermission("bookings"
         return res.status(400).json({ error: "Use Cancel and refund for paid PayHere reservations." });
       }
     }
-    if (status === "confirmed") await ensureBookingForRequest(client, id);
+    let confirmedBooking = null;
+    if (status === "confirmed") confirmedBooking = await ensureBookingForRequest(client, id);
     const updated = await client.query(
       'update booking_requests set status = $1, status_changed_at = now(), updated_at = now() where id = $2 returning id, status, status_changed_at as "statusChangedAt"',
       [status, id],
@@ -1997,9 +2005,14 @@ app.patch("/api/admin/booking-requests/:id/status", requirePermission("bookings"
     }
     if (fromStatus !== status) await syncBookingStatusForRequest(client, id, status);
     await client.query("commit");
+    let confirmationEmailSent = false;
     if (fromStatus !== status && status === "confirmed") {
       const { rows: info } = await pool.query(
-        "select name, arrive::text as arrive, depart::text as depart from booking_requests where id = $1",
+        `select br.name, br.email, br.phone, br.guests, br.arrive::text as arrive, br.depart::text as depart,
+                b.id as "bookingId", b.total_amount as "totalAmount", b.deposit_amount as "depositAmount"
+           from booking_requests br
+           left join bookings b on b.booking_request_id = br.id
+          where br.id = $1`,
         [id],
       );
       const row = info[0];
@@ -2013,6 +2026,27 @@ app.patch("/api/admin/booking-requests/:id/status", requirePermission("bookings"
           });
         } catch (notifyError) {
           console.error("Booking confirmed notification failed:", notifyError.message);
+        }
+        const mailFlags = contactFromSettings(await getSiteSettings(pool));
+        if (mailFlags.sendCustomerBookingEmail && confirmedBooking?.rawToken) {
+          try {
+            const total = Number(row.totalAmount || 0);
+            const depositPaid = Number(row.depositAmount || 0);
+            await sendBookingConfirmationToGuest(pool, {
+              guestName: row.name,
+              guestEmail: row.email,
+              guests: row.guests,
+              checkIn: row.arrive,
+              checkOut: row.depart,
+              total,
+              depositPaid,
+              balanceDue: Math.max(total - depositPaid, 0),
+              checkInUrl: buildAdminCheckInUrl(confirmedBooking.rawToken),
+            });
+            confirmationEmailSent = true;
+          } catch (emailError) {
+            console.error("Guest booking confirmation email failed:", emailError.message);
+          }
         }
       }
     }
@@ -2030,7 +2064,7 @@ app.patch("/api/admin/booking-requests/:id/status", requirePermission("bookings"
         ).rows[0],
       });
     }
-    res.json({ request: updated.rows[0], checkoutEmailSent });
+    res.json({ request: updated.rows[0], checkoutEmailSent, confirmationEmailSent });
   } catch (error) {
     await client.query("rollback").catch(() => {});
     if (error.status) return res.status(error.status).json({ error: error.message });

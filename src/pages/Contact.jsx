@@ -990,7 +990,7 @@ export default function Contact() {
                     ? ` · ${money(quote.depositAmount)} deposit (${quote.depositPercent ?? 0}%)`
                     : paymentsEnabled
                       ? " · no deposit due now"
-                      : " · payment is not taken online"}
+                      : ""}
                 </p>
               ) : null}
               <p aria-live="polite" className="notice booking-notice">{notice}</p>

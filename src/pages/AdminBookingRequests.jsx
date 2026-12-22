@@ -227,6 +227,13 @@ export default function AdminBookingRequests() {
       });
       const x = await r.json();
       if (!r.ok) throw Error(x.error);
+      if (status === "confirmed") {
+        setRefundNotice(
+          x.confirmationEmailSent
+            ? "Booking confirmed. The guest confirmation email with the check-in QR code has been sent."
+            : "Booking confirmed. The guest confirmation email could not be sent.",
+        );
+      }
       await load();
       if (detailId === id) await loadDetail(id);
     } catch (e) {
