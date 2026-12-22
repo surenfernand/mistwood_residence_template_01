@@ -12,6 +12,7 @@ import PhoneCountryField from "../components/PhoneCountryField.jsx";
 import Recaptcha from "../components/Recaptcha.jsx";
 import { DEFAULT_PHONE_DIAL_CODE } from "../data/phoneDialCodes.js";
 import { buildInternationalPhone, isInternationalPhone } from "../utils/internationalPhone.js";
+import { isEmail } from "../utils/email.js";
 
 function submitPayhereForm(checkoutUrl, fields) {
   const form = document.createElement("form");
@@ -607,7 +608,7 @@ export default function Contact() {
       setNotice("Please add your name, email address, and phone number.");
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guest.email.trim())) {
+    if (!isEmail(guest.email)) {
       setNotice("Please enter an email address we can reply to.");
       return;
     }
@@ -765,7 +766,7 @@ export default function Contact() {
       setEnquiryNotice("Please add your name, email, subject, and message.");
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.email)) {
+    if (!isEmail(draft.email)) {
       setEnquiryNotice("Please enter an email address we can reply to.");
       return;
     }

@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { HighlandFooter, HighlandHeader } from "../components/Highland.jsx";
 import { usePublicSettings } from "../hooks/usePublicSettings.js";
 import { useSiteTitle } from "../hooks/useSiteTitle.js";
+import { isEmail } from "../utils/email.js";
 
 const RATING_LABELS = ["", "Disappointing", "Could be better", "Good", "Very good", "Exceptional"];
 const PHONE_PATTERN = /^[+0-9() .-]{7,25}$/;
@@ -62,7 +63,7 @@ export default function GuestReview() {
     if (title.trim().length < 2) return false;
     if (body.trim().length < 10) return false;
     if (!displayName.trim()) return false;
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return false;
+    if (!isEmail(email)) return false;
     if (!phone.trim() || !PHONE_PATTERN.test(phone.trim())) return false;
     if (!consent) return false;
     return true;

@@ -16,6 +16,7 @@ import { renderBookingAdminNotificationPreviewHtml } from "./booking-admin-notif
 import { calculateStayQuote, estimateStayTotal } from "./pricing.js";
 import { buildPayhereFields, payhereCheckoutUrl, payhereConfigured } from "./payhere.js";
 import { onlinePaymentsEnabled } from "./online-payments.js";
+import { isDay, isEmail, parseGuestCount as parseStrictGuestCount, readGuestCount } from "./booking-validation.js";
 import { sendBookingRequestAdminNotification, sendBookingRequestToGuest } from "./booking-request-email.js";
 import {
   cancelPendingRequestsForStay,
@@ -249,8 +250,6 @@ async function verifyRecaptcha(token, remoteIp) {
     return false;
   }
 }
-const isEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
-const isDay = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value);
 const normalisedEmail = (value) => text(value, 200).toLowerCase();
 const normalisedPhone = (value) => text(value, 50).replace(/[\s().-]/g, "");
 const isInternationalPhone = (value) => /^\+[1-9]\d{7,14}$/.test(value);
@@ -935,6 +934,9 @@ app.get("/api/pricing/quote", async (req, res, next) => {
     });
     res.json(quote);
   } catch (error) {
+    if (error.status === 400 || error.status === 409) {
+      return res.status(error.status).json({ error: error.message, code: error.code || "bad_request" });
+    }
     next(error);
   }
 });
@@ -1275,8 +1277,7 @@ function dayValue(value) {
 }
 
 function parseGuestCount(value) {
-  const parsed = Number.parseInt(String(value || "").trim(), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+  return parseStrictGuestCount(value, { fallback: 1 });
 }
 
 async function ensureBookingForRequest(client, requestId) {
@@ -2146,14 +2147,23 @@ app.post("/api/admin/bookings", requirePermission("bookings"), async (req, res, 
     name: text(body.name, 200),
     email: text(body.email, 200),
     phone: normalisedPhone(body.phone),
-    guests: parseGuestCount(body.guests),
+    guests: parseStrictGuestCount(body.guests),
     checkIn: text(body.checkIn, 10),
     checkOut: text(body.checkOut, 10),
     source: text(body.source, 60) || "admin",
     sendConfirmation: body.sendConfirmation !== false,
   };
   if (!entry.name || !isEmail(entry.email)) return res.status(400).json({ error: "Guest name and a valid email are required." });
+  if (entry.guests == null) return res.status(400).json({ error: "Please enter a valid number of guests." });
   if (!isDay(entry.checkIn) || !isDay(entry.checkOut) || entry.checkOut <= entry.checkIn) return res.status(400).json({ error: "Please provide valid check-in and check-out dates." });
+  try {
+    const settings = await getSiteSettings(pool);
+    if (entry.guests > settings.maxGuests) {
+      return res.status(400).json({ error: `Maximum ${settings.maxGuests} guest(s) per booking.` });
+    }
+  } catch (error) {
+    return res.status(error.status || 400).json({ error: error.message });
+  }
   const client = await pool.connect();
   try {
     await client.query("begin");
@@ -2352,7 +2362,7 @@ app.post("/api/bookings", async (req, res) => {
     email: normalisedEmail(body.email),
     phone: normalisedPhone(body.phone),
     note: text(body.note, 2000),
-    guests: text(body.guests, 10),
+    guests: readGuestCount(body.guests),
     arrive: text(body.arrive, 10),
     depart: text(body.depart, 10),
     offerId: Number.isInteger(offerIdRaw) && offerIdRaw > 0 ? offerIdRaw : null,
@@ -2518,6 +2528,11 @@ if (process.env.NODE_ENV !== "production") {
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 
 app.use((error, req, res, _next) => {
+  const status = Number(error.status);
+  if (status >= 400 && status < 500) {
+    if (!res.headersSent) res.status(status).json({ error: error.message, code: error.code || "bad_request" });
+    return;
+  }
   console.error(`[API ERROR] ${req.method} ${req.originalUrl}`, error.stack || error);
   if (!res.headersSent) res.status(500).json({ error: "Unexpected server error. Check the API terminal output." });
 });

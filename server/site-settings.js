@@ -1,4 +1,4 @@
-const isEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || "").trim());
+import { isDay, isEmail, nightCount, parseGuestCount } from "./booking-validation.js";
 
 function isHttpUrl(value) {
   if (!value) return true;
@@ -297,15 +297,21 @@ function addDaysIso(iso, days) {
 }
 
 export async function validateBookingAgainstSettings(pool, { arrive, depart, guests }) {
+  if (!isDay(arrive) || !isDay(depart) || depart <= arrive) {
+    throw Object.assign(new Error("Please select valid arrival and departure dates."), { status: 400 });
+  }
   const s = await getSiteSettings(pool);
-  const nights = Math.round((new Date(`${depart}T12:00:00Z`) - new Date(`${arrive}T12:00:00Z`)) / 86400000);
+  const nights = nightCount(arrive, depart);
   if (nights < s.minNights) {
     throw Object.assign(new Error(`Minimum stay is ${s.minNights} night(s).`), { status: 400 });
   }
   if (s.maxNights != null && nights > s.maxNights) {
     throw Object.assign(new Error(`Maximum stay is ${s.maxNights} night(s).`), { status: 400 });
   }
-  const guestCount = Number.parseInt(String(guests || "1"), 10) || 1;
+  const guestCount = parseGuestCount(guests);
+  if (guestCount == null) {
+    throw Object.assign(new Error("Please enter a valid number of guests."), { status: 400 });
+  }
   if (guestCount > s.maxGuests) {
     throw Object.assign(new Error(`Maximum ${s.maxGuests} guest(s) per booking.`), { status: 400 });
   }

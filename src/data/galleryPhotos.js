@@ -72,6 +72,9 @@ export const GALLERY_VIDEOS = [
 
 export const GALLERY_PHOTOS = [
   // ----- Bedrooms (both bedrooms grouped together) -----
+  { src: "/assets/gallery/bedroom-green-runner-festive.jpg", category: "Bedrooms", alt: "Bedroom with a green leaf runner, teal armchairs and dark curtains" },
+  { src: "/assets/gallery/bedroom-seating-teal-festive.jpg", category: "Bedrooms", alt: "Bedroom seating with two teal armchairs, grey wardrobe and a lit round mirror" },
+  { src: "/assets/gallery/bedroom-teal-headboard-festive.jpg", category: "Bedrooms", alt: "Bedroom with a teal upholstered bed, dressing table and window curtains" },
   { src: "/assets/gallery/bedroom-art-view.jpg", category: "Bedrooms", alt: "Bedroom with a framed artwork, grey headboard and balcony doors to the hills" },
   { src: "/assets/gallery/bedroom-green-view.jpg", category: "Bedrooms", alt: "Bedroom dressed with a green leaf runner, teal chairs and a balcony view" },
   { src: "/assets/gallery/bedroom-green-runner.jpg", category: "Bedrooms", alt: "Bedroom with a green botanical bed runner and dark slatted headboard" },
@@ -96,6 +99,12 @@ export const GALLERY_PHOTOS = [
   { src: "/assets/gallery/bedroom-teal-grey.jpg", category: "Bedrooms", alt: "Bedroom with a teal bed, dressing table and grey curtained window" },
 
   // ----- Living Room (existing open-plan living & dining photos) -----
+  { src: "/assets/gallery/living-open-plan-festive.jpg", category: "Living Room", alt: "Open-plan living and dining area with teal chairs and festive decorations" },
+  { src: "/assets/gallery/living-tv-teal-chairs-festive.jpg", category: "Living Room", alt: "Living room with teal wing chairs, wall-mounted TV and a round coffee table" },
+  { src: "/assets/gallery/living-sofa-curtains-festive.jpg", category: "Living Room", alt: "Living room sofa facing teal curtains, with wing chairs and a coffee table" },
+  { src: "/assets/gallery/living-beige-chairs-festive.jpg", category: "Living Room", alt: "Seating corner with two beige armchairs, a small table and a festive wreath" },
+  { src: "/assets/gallery/dining-table-festive.jpg", category: "Living Room", alt: "Dining table set for a stay, looking through to the living room" },
+  { src: "/assets/gallery/entry-hall-festive.jpg", category: "Living Room", alt: "Entry hall with a wooden-framed mirror, bench and long sideboard" },
   { src: "/assets/entry-hall.jpg", category: "Living Room", alt: "Entry hall with a console and a bench by the door" },
   { src: "/assets/living-wide.jpg", category: "Living Room", alt: "Open-plan living and dining area" },
   { src: "/assets/living-view.jpg", category: "Living Room", alt: "Living room with the hills beyond the curtains" },
@@ -133,6 +142,7 @@ export const GALLERY_PHOTOS = [
   { src: "/assets/stay-balcony.jpg", category: "Balcony & Views", alt: "Living room glass opening onto the balcony over the hills" },
 
   // ----- Details -----
+  { src: "/assets/gallery/detail-sideboard-festive.jpg", category: "Details", alt: "Wooden sideboard with a lamp, festive ornaments and a framed blessing sign" },
   { src: "/assets/gallery/detail-cutlery-glasses.jpg", category: "Details", alt: "Cutlery caddy, toaster and glasses on the kitchen counter" },
   { src: "/assets/gallery/detail-cutlery-toaster.jpg", category: "Details", alt: "Labelled cutlery holder with spoons, forks and knives beside a toaster" },
   { src: "/assets/gallery/detail-kettle.jpg", category: "Details", alt: "Electric kettle, sandwich maker, jug and soap dispenser on the counter" },

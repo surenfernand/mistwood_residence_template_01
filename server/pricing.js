@@ -1,11 +1,17 @@
 import { getSiteSettings } from "./site-settings.js";
+import { isDay } from "./booking-validation.js";
 
 const COLOMBO_OFFSET = "+05:30";
 
 export function dayKey(value) {
   if (!value) return "";
   if (value instanceof Date) {
-    return value.toISOString().slice(0, 10);
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Colombo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(value);
   }
   return String(value).slice(0, 10);
 }
@@ -13,7 +19,7 @@ export function dayKey(value) {
 function eachNight(arrive, depart, fn) {
   const start = dayKey(arrive);
   const end = dayKey(depart);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || end <= start) return 0;
+  if (!isDay(start) || !isDay(end) || end <= start) return 0;
   let count = 0;
   for (let cursor = new Date(`${start}T12:00:00${COLOMBO_OFFSET}`); dayKey(cursor) < end; cursor.setUTCDate(cursor.getUTCDate() + 1)) {
     fn(dayKey(cursor));
@@ -78,7 +84,7 @@ export function checkSelectedOfferEligibility(offer, arrive, depart, nights) {
 export async function calculateStayQuote(pool, arrive, depart, options = {}) {
   const arriveDay = dayKey(arrive);
   const departDay = dayKey(depart);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(arriveDay) || !/^\d{4}-\d{2}-\d{2}$/.test(departDay) || departDay <= arriveDay) {
+  if (!isDay(arriveDay) || !isDay(departDay) || departDay <= arriveDay) {
     throw Object.assign(new Error("Invalid stay dates."), { status: 400 });
   }
 
@@ -86,18 +92,17 @@ export async function calculateStayQuote(pool, arrive, depart, options = {}) {
   const requireDeposit = site.requireDeposit !== false;
   const depositPercent = requireDeposit ? Number(site.depositPercent) || 30 : 0;
 
-  const [baseResult, offersResult, longStayResult] = await Promise.all([
-    pool.query("select nightly_rate, currency from property_rates where active order by id desc limit 1"),
-    pool.query("select id, name, discount_percent, start_date, end_date, active, min_nights from special_offers where active order by start_date"),
-    pool.query("select id, min_nights, discount_percent, active from long_stay_discounts where active order by min_nights"),
-  ]);
+  const baseResult = await pool.query("select nightly_rate, currency from property_rates where active order by id desc limit 1");
+  const offersResult = await pool.query("select id, name, discount_percent, start_date, end_date, active, min_nights from special_offers where active order by start_date");
+  const longStayResult = await pool.query("select id, min_nights, discount_percent, active from long_stay_discounts where active order by min_nights");
+  const seasonalResult = await pool.query("select start_date, end_date, nightly_rate, active from seasonal_rates where active = true");
 
   const baseRate = Number(baseResult.rows[0]?.nightly_rate) || 0;
   const currency = baseResult.rows[0]?.currency || "LKR";
 
   const nightRates = [];
   const nights = eachNight(arriveDay, departDay, (night) => {
-    const rate = rateForNight(night, baseRate, []);
+    const rate = rateForNight(night, baseRate, seasonalResult.rows);
     nightRates.push([night, rate]);
   });
 
@@ -111,6 +116,9 @@ export async function calculateStayQuote(pool, arrive, depart, options = {}) {
       [selectedOfferId],
     );
     selectedOfferRow = picked.rows[0] || null;
+    if (!selectedOfferRow) {
+      throw Object.assign(new Error("That offer is no longer available."), { status: 400, code: "offer_ineligible" });
+    }
   }
 
   const selectedEligibility = selectedOfferRow
