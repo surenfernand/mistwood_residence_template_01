@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { formatOfferPeriod } from "../../utils/offerPeriod.js";
-import { loadOfferImageOptions, offerImageUrlForKey } from "../../utils/offerImages.js";
+
+const ACCEPTED_IMAGE_TYPES = "image/jpeg,image/png,image/webp,image/avif";
 
 const emptyForm = () => ({
   name: "",
@@ -9,41 +10,53 @@ const emptyForm = () => ({
   startDate: "",
   endDate: "",
   minNights: 2,
-  imageKey: "highland-escape",
   imageAlt: "",
   featured: false,
   badge: "",
   active: true,
   sortOrder: 0,
+  imageFile: null,
+  imageUrl: "",
 });
 
 function Status({ active }) {
   return <em className={active ? "active" : "inactive"}>{active ? "Active" : "Inactive"}</em>;
 }
 
-function pickImageKey(setForm, key, defaultAlt) {
-  setForm((current) => {
-    const next = { ...current, imageKey: key };
-    if (defaultAlt && !String(current.imageAlt || "").trim()) {
-      next.imageAlt = defaultAlt;
-    }
-    return next;
-  });
+function appendOfferFields(body, form) {
+  body.append("name", form.name);
+  body.append("description", form.description);
+  body.append("discountPercent", String(form.discountPercent));
+  body.append("startDate", form.startDate);
+  body.append("endDate", form.endDate);
+  body.append("minNights", String(form.minNights));
+  body.append("imageAlt", form.imageAlt || "");
+  body.append("featured", form.featured ? "true" : "false");
+  body.append("badge", form.badge || "");
+  body.append("active", form.active ? "true" : "false");
+  body.append("sortOrder", String(Number(form.sortOrder) || 0));
+  if (form.imageFile) body.append("image", form.imageFile);
 }
 
 export default function AdminSpecialOffersPanel({ offers, onReload, error, setError, notice, setNotice }) {
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [imageOptions, setImageOptions] = useState([]);
-
-  useEffect(() => {
-    loadOfferImageOptions().then(setImageOptions);
-  }, []);
+  const [previewUrl, setPreviewUrl] = useState("");
 
   const sorted = useMemo(
     () => [...(offers || [])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
     [offers],
   );
+
+  useEffect(() => {
+    if (!form?.imageFile) {
+      setPreviewUrl(form?.imageUrl || "");
+      return undefined;
+    }
+    const objectUrl = URL.createObjectURL(form.imageFile);
+    setPreviewUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [form?.imageFile, form?.imageUrl]);
 
   const openNew = () => {
     setError("");
@@ -60,41 +73,51 @@ export default function AdminSpecialOffersPanel({ offers, onReload, error, setEr
       startDate: offer.startDate?.slice(0, 10) || "",
       endDate: offer.endDate?.slice(0, 10) || "",
       minNights: offer.minNights ?? 2,
-      imageKey: offer.imageKey || "highland-escape",
       imageAlt: offer.imageAlt || "",
       featured: Boolean(offer.featured),
       badge: offer.badge || "",
       active: offer.active !== false,
       sortOrder: offer.sortOrder ?? 0,
+      imageFile: null,
+      imageUrl: offer.imageUrl || "",
     });
+  };
+
+  const onPickImage = (event) => {
+    const file = event.target.files?.[0] || null;
+    setForm((current) => (current ? { ...current, imageFile: file } : current));
   };
 
   const save = async (event) => {
     event.preventDefault();
     if (!form) return;
+    if (!form.id && !form.imageFile) {
+      setError("Choose an image for this offer.");
+      return;
+    }
+    if (form.id && !form.imageFile && !form.imageUrl) {
+      setError("Choose an image for this offer.");
+      return;
+    }
     setSaving(true);
     setError("");
     setNotice("");
-    const payload = {
-      ...form,
-      badge: form.badge?.trim() || null,
-      discountPercent: Number(form.discountPercent),
-      minNights: Number(form.minNights),
-      sortOrder: Number(form.sortOrder) || 0,
-    };
-    delete payload.id;
+    const body = new FormData();
+    appendOfferFields(body, form);
     const url = form.id ? `/api/admin/rates/offers/${form.id}` : "/api/admin/rates/offers";
     const method = form.id ? "PATCH" : "POST";
     try {
-      const r = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      const r = await fetch(url, { method, body });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || "Could not save offer.");
       setForm(null);
-      setNotice(form.id ? "Offer updated. Changes appear on the public Offers page when active." : "Offer created.");
+      setNotice(
+        form.id
+          ? "Offer updated. Changes appear on the public Offers page when active."
+          : form.active
+            ? "Offer created and published."
+            : "Offer created. Turn on Active when you want it on the website.",
+      );
       onReload();
     } catch (e) {
       setError(e.message);
@@ -264,35 +287,30 @@ export default function AdminSpecialOffersPanel({ offers, onReload, error, setEr
               </label>
             </div>
             <fieldset className="admin-offer-images">
-              <legend>Offer image (same photos as /deals)</legend>
+              <legend>Offer image</legend>
               <p className="admin-offer-images-hint">
-                Add a new photo under <code>public/assets/mistwood/offers/</code> and list it in{" "}
-                <code>sources.json</code>.
+                Upload a JPEG, PNG, WebP, or AVIF photo. It appears on the Offers page when this offer is active.
               </p>
-              <div className="admin-offer-image-grid" role="listbox" aria-label="Offer image">
-                {imageOptions.map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    role="option"
-                    aria-selected={form.imageKey === opt.key}
-                    className={form.imageKey === opt.key ? "is-selected" : ""}
-                    onClick={() => pickImageKey(setForm, opt.key, opt.defaultAlt)}
-                  >
-                    <img src={opt.url} alt="" loading="lazy" />
-                    <span>{opt.label}</span>
-                  </button>
-                ))}
-              </div>
-              {form.imageKey ? (
+              <label className="admin-offer-file">
+                {form.id ? "Replace image" : "Choose image"}
+                <input
+                  type="file"
+                  accept={ACCEPTED_IMAGE_TYPES}
+                  required={!form.id}
+                  onChange={onPickImage}
+                />
+              </label>
+              {form.imageFile ? (
+                <p className="admin-offer-file-name">{form.imageFile.name}</p>
+              ) : null}
+              {previewUrl ? (
                 <div className="admin-offer-image-preview">
-                  <img
-                    src={imageOptions.find((o) => o.key === form.imageKey)?.url || offerImageUrlForKey(form.imageKey, imageOptions)}
-                    alt={form.imageAlt || form.name || "Preview"}
-                  />
+                  <img src={previewUrl} alt={form.imageAlt || form.name || "Offer preview"} />
                   <p>Preview as shown on the Offers page</p>
                 </div>
-              ) : null}
+              ) : (
+                <p className="admin-offer-images-hint">No image selected yet.</p>
+              )}
             </fieldset>
             <label>
               Image description (accessibility)
@@ -327,7 +345,7 @@ export default function AdminSpecialOffersPanel({ offers, onReload, error, setEr
                 Cancel
               </button>
               <button type="submit" className="btn" disabled={saving}>
-                {saving ? "Saving…" : "Save offer"}
+                {saving ? "Saving…" : form.active ? "Save and publish" : "Save offer"}
               </button>
             </div>
           </form>

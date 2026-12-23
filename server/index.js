@@ -70,7 +70,15 @@ import {
   logSettingsIntegrationEvents,
   logPayhereEvent,
 } from "./integrations.js";
-import { listAdminOffers, listPublicOffers, validateOfferBody } from "./special-offers.js";
+import {
+  deleteOfferFileIfUploaded,
+  ensureOfferUploadDir,
+  handleOfferImageUpload,
+  listAdminOffers,
+  listPublicOffers,
+  offerUploadPublicPath,
+  validateOfferBody,
+} from "./special-offers.js";
 import {
   ensureGalleryUploadDir,
   publicRoot,
@@ -180,6 +188,7 @@ const INVITE_TOKEN_AGE = 7 * 24 * 60 * 60;
 const MAX_ACTIVE_ADMINS = 10;
 
 async function migrate() {
+  await ensureOfferUploadDir();
   if (!pool) {
     console.warn("DATABASE_URL is not set; enquiry and booking requests will be rejected.");
     return;
@@ -192,6 +201,7 @@ async function migrate() {
       await bootstrapAdmin();
       await ensureGalleryUploadDir();
       await ensureGalleryVideoUploadDirs();
+      await ensureOfferUploadDir();
       await fs.mkdir(siteLogoUploadDir, { recursive: true });
       dbReady = true;
       console.log("Database ready");
@@ -1434,16 +1444,21 @@ app.delete("/api/admin/rates/seasonal/:id", requirePermission("rates"), async (r
   } catch (error) { next(error); }
 });
 
-app.post("/api/admin/rates/offers", requirePermission("rates"), async (req, res, next) => {
+app.post("/api/admin/rates/offers", requirePermission("rates"), handleOfferImageUpload, async (req, res, next) => {
+  const uploadedPath = req.file ? offerUploadPublicPath(req.file.filename) : null;
   const { errors, out } = validateOfferBody(req.body || {});
-  if (errors.length) return res.status(400).json({ error: errors.join(" ") });
+  if (!uploadedPath) errors.push("Upload an offer image.");
+  if (errors.length) {
+    if (uploadedPath) await deleteOfferFileIfUploaded(uploadedPath);
+    return res.status(400).json({ error: errors.join(" ") });
+  }
   try {
     if (out.featured) await pool.query("update special_offers set featured = false");
     const { rows } = await pool.query(
       `insert into special_offers (
          name, discount_percent, start_date, end_date, active,
-         description, min_nights, image_key, image_alt, featured, badge, sort_order
-       ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         description, min_nights, image_key, image_url, image_alt, featured, badge, sort_order
+       ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
        returning id`,
       [
         out.name,
@@ -1453,25 +1468,38 @@ app.post("/api/admin/rates/offers", requirePermission("rates"), async (req, res,
         out.active !== false,
         out.description,
         out.minNights,
-        out.imageKey,
+        out.imageKey || "highland-escape",
+        uploadedPath,
         out.imageAlt || "",
         Boolean(out.featured),
         out.badge ?? null,
         out.sortOrder ?? 0,
       ],
     );
-    res.status(201).json({ id: rows[0].id });
+    res.status(201).json({ id: rows[0].id, imageUrl: uploadedPath });
   } catch (error) {
+    if (uploadedPath) await deleteOfferFileIfUploaded(uploadedPath);
     next(error);
   }
 });
 
-app.patch("/api/admin/rates/offers/:id", requirePermission("rates"), async (req, res, next) => {
+app.patch("/api/admin/rates/offers/:id", requirePermission("rates"), handleOfferImageUpload, async (req, res, next) => {
   const id = Number.parseInt(req.params.id, 10);
-  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: "Invalid offer." });
+  const uploadedPath = req.file ? offerUploadPublicPath(req.file.filename) : null;
+  if (!Number.isSafeInteger(id) || id < 1) {
+    if (uploadedPath) await deleteOfferFileIfUploaded(uploadedPath);
+    return res.status(400).json({ error: "Invalid offer." });
+  }
   const { errors, out } = validateOfferBody(req.body || {}, { partial: true });
-  if (errors.length) return res.status(400).json({ error: errors.join(" ") });
-  if (!Object.keys(out).length) return res.status(400).json({ error: "Nothing to update." });
+  if (uploadedPath) out.imageUrl = uploadedPath;
+  if (errors.length) {
+    if (uploadedPath) await deleteOfferFileIfUploaded(uploadedPath);
+    return res.status(400).json({ error: errors.join(" ") });
+  }
+  if (!Object.keys(out).length) {
+    if (uploadedPath) await deleteOfferFileIfUploaded(uploadedPath);
+    return res.status(400).json({ error: "Nothing to update." });
+  }
   const map = {
     name: "name",
     discountPercent: "discount_percent",
@@ -1481,6 +1509,7 @@ app.patch("/api/admin/rates/offers/:id", requirePermission("rates"), async (req,
     description: "description",
     minNights: "min_nights",
     imageKey: "image_key",
+    imageUrl: "image_url",
     imageAlt: "image_alt",
     featured: "featured",
     badge: "badge",
@@ -1494,15 +1523,25 @@ app.patch("/api/admin/rates/offers/:id", requirePermission("rates"), async (req,
     values.push(out[key]);
   }
   try {
+    const existing = await pool.query("select image_url from special_offers where id = $1", [id]);
+    if (!existing.rowCount) {
+      if (uploadedPath) await deleteOfferFileIfUploaded(uploadedPath);
+      return res.status(404).json({ error: "Offer not found." });
+    }
     if (out.featured) await pool.query("update special_offers set featured = false where id <> $1", [id]);
     values.push(id);
     const { rowCount } = await pool.query(
       `update special_offers set ${fields.join(", ")} where id = $${values.length}`,
       values,
     );
-    if (!rowCount) return res.status(404).json({ error: "Offer not found." });
-    res.json({ ok: true });
+    if (!rowCount) {
+      if (uploadedPath) await deleteOfferFileIfUploaded(uploadedPath);
+      return res.status(404).json({ error: "Offer not found." });
+    }
+    if (uploadedPath) await deleteOfferFileIfUploaded(existing.rows[0].image_url);
+    res.json({ ok: true, imageUrl: uploadedPath || existing.rows[0].image_url || null });
   } catch (error) {
+    if (uploadedPath) await deleteOfferFileIfUploaded(uploadedPath);
     next(error);
   }
 });
@@ -1511,8 +1550,11 @@ app.delete("/api/admin/rates/offers/:id", requirePermission("rates"), async (req
   const id = Number.parseInt(req.params.id, 10);
   if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: "Invalid offer." });
   try {
+    const existing = await pool.query("select image_url from special_offers where id = $1", [id]);
+    if (!existing.rowCount) return res.status(404).json({ error: "Offer not found." });
     const { rowCount } = await pool.query("delete from special_offers where id = $1", [id]);
     if (!rowCount) return res.status(404).json({ error: "Offer not found." });
+    await deleteOfferFileIfUploaded(existing.rows[0].image_url);
     res.json({ ok: true });
   } catch (error) {
     next(error);
